@@ -7,10 +7,8 @@ async function json<T>(name: string): Promise<T> {
   return r.json()
 }
 
-async function bin(name: string): Promise<Uint16Array> {
-  const r = await fetch(`./data/${name}`)
-  if (!r.ok) throw new Error(`${name} を読み込めませんでした`)
-  return new Uint16Array(await r.arrayBuffer())
+async function grid(name: string): Promise<Uint16Array> {
+  return Uint16Array.from(await json<number[]>(name))
 }
 
 export async function loadData(): Promise<AppData> {
@@ -20,8 +18,8 @@ export async function loadData(): Promise<AppData> {
     json<AppData['roads']>('roads.json'),
     json<AppData['shelters']>('shelters.json'),
     json<AppData['water']>('water.json'),
-    bin('depth_flood.bin'),
-    bin('depth_surge.bin'),
+    grid('depth_flood.json'),
+    grid('depth_surge.json'),
   ])
   return { meta, buildings, roads, shelters, water, depth: { flood, surge } }
 }

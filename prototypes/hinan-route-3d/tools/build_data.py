@@ -142,7 +142,7 @@ gxy = np.column_stack([gx.ravel(), gy.ravel()])
 for name, vals in (("flood", flood_v), ("surge", surge_v)):
     d = depth_at(gxy, vals)
     a = np.where(np.isnan(d), 65535, np.clip(np.round(np.nan_to_num(d) * 100), 0, 65000)).astype("<u2")
-    (OUT / f"depth_{name}.bin").write_bytes(a.tobytes())
+    (OUT / f"depth_{name}.json").write_text(json.dumps(a.tolist(), separators=(",", ":")))
     print("グリッド", name, nx, ny, "値あり", int((a != 65535).sum()))
 
 # ---------------------------------------------------------------- 道路
