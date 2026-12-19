@@ -1,0 +1,47 @@
+import type { AppData, Meta, Mode } from './types'
+import { NO_DEPTH } from './types'
+
+async function json<T>(name: string): Promise<T> {
+  const r = await fetch(`./data/${name}`)
+  if (!r.ok) throw new Error(`${name} を読み込めませんでした`)
+  return r.json()
+}
+
+async function bin(name: string): Promise<Uint16Array> {
+  const r = await fetch(`./data/${name}`)
+  if (!r.ok) throw new Error(`${name} を読み込めませんでした`)
+  return new Uint16Array(await r.arrayBuffer())
+}
+
+export async function loadData(): Promise<AppData> {
+  const [meta, buildings, roads, shelters, water, flood, surge] = await Promise.all([
+    json<AppData['meta']>('meta.json'),
+    json<AppData['buildings']>('buildings.json'),
+    json<AppData['roads']>('roads.json'),
+    json<AppData['shelters']>('shelters.json'),
+    json<AppData['water']>('water.json'),
+    bin('depth_flood.bin'),
+    bin('depth_surge.bin'),
+  ])
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge } }
+}
+
+/** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */
+export function depthAt(data: AppData, mode: Mode, x: number, y: number): number | null {
+  if (mode !== 'flood' && mode !== 'surge') return null
+  const g = data.meta.grid
+  const i = Math.round((x - g.x0) / g.size)
+  const j = Math.round((y - g.y0) / g.size)
+  if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return null
+  const v = data.depth[mode][j * g.nx + i]
+  return v === NO_DEPTH ? null : v / 100
+}
+
+export function toLocal(meta: Meta, lon: number, lat: number): { x: number; y: number } {
+  return { x: (lon - meta.origin.lon) * meta.origin.mx, y: (lat - meta.origin.lat) * meta.origin.my }
+}
+
+export function inArea(meta: Meta, x: number, y: number): boolean {
+  const g = meta.grid
+  return x >= g.x0 && y >= g.y0 && x <= g.x0 + g.nx * g.size && y <= g.y0 + g.ny * g.size
+}
