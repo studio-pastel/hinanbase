@@ -54,6 +54,22 @@ export interface AppData {
   water: WaterPoly[]
   /** 想定浸水深グリッド(cm)。65535 は「データなし」 */
   depth: { flood: Uint16Array; surge: Uint16Array }
+  /** 航空写真。範囲を分割した画像と、それぞれの位置(m) */
+  photo: Photo
+  /** 町丁目の名前と代表点(m)。住所の入力に使う */
+  towns: Town[]
+}
+
+export interface Photo {
+  source: string
+  zoom: number
+  chunks: { file: string; x0: number; x1: number; y0: number; y1: number }[]
+}
+
+export interface Town {
+  n: string
+  x: number
+  y: number
 }
 
 export const NO_DEPTH = 65535

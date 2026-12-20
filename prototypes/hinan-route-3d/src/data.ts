@@ -12,7 +12,7 @@ async function grid(name: string): Promise<Uint16Array> {
 }
 
 export async function loadData(): Promise<AppData> {
-  const [meta, buildings, roads, shelters, water, flood, surge] = await Promise.all([
+  const [meta, buildings, roads, shelters, water, flood, surge, towns, photo] = await Promise.all([
     json<AppData['meta']>('meta.json'),
     json<AppData['buildings']>('buildings.json'),
     json<AppData['roads']>('roads.json'),
@@ -20,8 +20,13 @@ export async function loadData(): Promise<AppData> {
     json<AppData['water']>('water.json'),
     grid('depth_flood.json'),
     grid('depth_surge.json'),
+    json<AppData['towns']>('towns.json'),
+    fetch('./photo/photo.json').then((r) => {
+      if (!r.ok) throw new Error('photo.json を読み込めませんでした')
+      return r.json() as Promise<AppData['photo']>
+    }),
   ])
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge } }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

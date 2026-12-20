@@ -122,3 +122,47 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 #legend[hidden], #hud[hidden] { display: none; }
 
 output { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+
+/* ---- はじめの画面・自動の案内・使い方 */
+main { position: relative; }
+#banner { display: flex; flex-wrap: wrap; align-items: center; column-gap: 0.5em; }
+#help { margin-left: auto; font: inherit; font-size: 12px; color: #fff; background: rgba(255, 255, 255, 0.16); border: 1px solid rgba(255, 255, 255, 0.5); border-radius: 14px; padding: 2px 10px; cursor: pointer; white-space: nowrap; }
+#onboard, #tutorial {
+  position: absolute; inset: 0; z-index: 20; display: grid; place-items: center; padding: 12px;
+  background: rgba(18, 35, 60, 0.42); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+}
+#onboard[hidden], #tutorial[hidden], #story[hidden] { display: none; }
+.sheet {
+  background: #fff; border-radius: 16px; width: min(100%, 520px); max-height: 100%; overflow-y: auto; padding: 18px 18px calc(16px + env(safe-area-inset-bottom));
+  box-shadow: 0 8px 40px rgba(0, 0, 0, 0.3);
+}
+.sheet h1 { font-size: 21px; line-height: 1.35; margin: 2px 0 6px; }
+.sheet .stepno { margin: 0; font-size: 12px; color: var(--sub); font-weight: 700; letter-spacing: 0.08em; }
+#town-q { width: 100%; font: inherit; font-size: 17px; padding: 11px 12px; border: 2px solid var(--navy); border-radius: 10px; margin-top: 6px; }
+.towns { display: flex; flex-wrap: wrap; gap: 6px; max-height: 32vh; overflow-y: auto; margin: 10px 0; padding: 2px; }
+.towns button { font: inherit; font-size: 14px; border: 1.5px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 10px; min-height: 38px; cursor: pointer; }
+.choices { display: grid; gap: 8px; margin: 12px 0; }
+.choices button {
+  font: inherit; text-align: left; border: 1.5px solid var(--line); background: #fff; border-radius: 12px; padding: 11px 14px; cursor: pointer;
+  display: flex; flex-direction: column; border-left: 6px solid var(--navy);
+}
+.choices b { font-size: 16.5px; }
+.choices span { font-size: 12.5px; color: var(--sub); }
+.choices button:hover, .towns button:hover { border-color: var(--navy); background: #f2f6fb; }
+.howto { padding-left: 1.3em; margin: 8px 0; }
+.howto li { margin: 9px 0; }
+.howto span { display: block; font-size: 13px; color: var(--sub); }
+.link { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0 0 8px; cursor: pointer; text-decoration: underline; }
+body.story-on #panel { display: none; }
+#story {
+  position: absolute; left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 560px; z-index: 5;
+  background: rgba(255, 255, 255, 0.95); border-radius: 14px; padding: 10px 14px 6px; box-shadow: 0 2px 14px rgba(0, 0, 0, 0.25);
+}
+#story .cap { margin: 0; font-size: 17px; font-weight: 800; line-height: 1.4; }
+#story .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
+#story .row { margin: 7px 0; }
+#story .btn { min-height: 36px; padding: 5px 8px; font-size: 13.5px; }
+#story .seg button { min-height: 34px; font-size: 13px; }
+#story .row .lbl { min-width: 0; }
+body.story-on #legend { bottom: auto; top: 8px; left: auto; right: 8px; max-width: 46%; }
+#story #st-play { flex: 0 0 6.2em; }

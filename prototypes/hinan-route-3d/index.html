@@ -7,13 +7,14 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>ひなんルート3D（試作）</title>
-    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。地図で自宅を選ぶと、洪水・高潮・地震・大規模な火事に対応する指定緊急避難場所までの経路、徒歩時間、経路沿いの想定浸水深、橋や階段を示す。PLATEAUの3D建物の中を歩くアニメーションと、想定浸水深の水面表示、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
+    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。町名を選び、見たいものを選ぶと3Dアニメーションが始まる。、洪水・高潮・地震・大規模な火事に対応する指定緊急避難場所までの経路、徒歩時間、経路沿いの想定浸水深、橋や階段を示す。PLATEAUの3D建物の中を歩くアニメーションと、想定浸水深の水面表示、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
   </head>
   <body>
     <div id="app">
       <header id="banner">
         <strong>災害時は、自治体の公式情報に従ってください。</strong>
         <span>これは平常時に避難を考えるための試作です。</span>
+        <button id="help" type="button" aria-label="使い方">？ 使い方</button>
       </header>
       <main>
         <section id="view">
@@ -22,6 +23,7 @@
           <div id="hud" hidden></div>
           <div id="legend"></div>
           <div id="toast" hidden></div>
+          <div id="story" hidden></div>
           <div id="loading">データを読み込んでいます…</div>
         </section>
         <section id="panel">
@@ -36,6 +38,8 @@
           <div id="tab-guide" class="tab" hidden></div>
           <div id="tab-about" class="tab" hidden></div>
         </section>
+        <div id="onboard" hidden></div>
+        <div id="tutorial" hidden></div>
       </main>
     </div>
     <script type="module" src="/src/main.ts"></script>

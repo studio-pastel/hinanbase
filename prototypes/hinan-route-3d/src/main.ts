@@ -9,7 +9,7 @@ import { formatSpan, Timeline } from './timeline'
 import type { TimelineData } from './timeline'
 import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
-import type { AppData, Mode } from './types'
+import type { AppData, Mode, Town } from './types'
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!)
@@ -19,6 +19,9 @@ const m = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(1)}km` : `${Math.rou
 interface Settings {
   mode: Mode
   home: { x: number; y: number } | null
+  homeName: string | null
+  tint: boolean
+  seenHelp: boolean
   speed: string
   avoidSteps: boolean
   housing: Housing
@@ -29,6 +32,9 @@ const KEY = 'hinan-route-3d'
 const settings: Settings = {
   mode: 'surge', // 中央区では高潮の想定浸水が洪水より広く深い
   home: null,
+  homeName: null,
+  tint: false,
+  seenHelp: false,
   speed: 'evac',
   avoidSteps: false,
   housing: 'lowrise',
@@ -143,6 +149,7 @@ function recompute() {
     if (selected >= (current?.candidates.length ?? 0)) selected = 0
   }
   scene.setMode(settings.mode)
+  scene.setTint(settings.tint)
   applyTimeline()
   draw()
   renderRoute()
@@ -227,6 +234,7 @@ function renderRoute() {
       </div>`
   }
   el.innerHTML = `
+    <button class="link" id="to-intro">← はじめの画面（見たいものを選ぶ）へ</button>
     <div class="chips" role="group" aria-label="災害の種類">${modes}</div>
     <div class="row">
       <button class="btn" id="pick" aria-pressed="${picking}">${settings.home ? '自宅を選び直す' : '地図で自宅を選ぶ'}</button>
@@ -265,7 +273,8 @@ function renderRoute() {
     if (picking) toast('地図をタップして、自宅の位置を選んでください')
     renderRoute()
   }
-  $('locate').onclick = locate
+  $('locate').onclick = () => locate()
+  $('to-intro').onclick = () => openOnboard(settings.home ? 2 : 1)
   $<HTMLSelectElement>('speed').onchange = (e) => {
     settings.speed = (e.target as HTMLSelectElement).value
     save()
@@ -291,23 +300,27 @@ function renderRoute() {
   }
 }
 
-function setHome(p: { x: number; y: number }) {
+function setHome(p: { x: number; y: number }, name: string | null = null): boolean {
   if (!inArea(data.meta, p.x, p.y)) {
     toast(`この試作が対応しているのは${data.meta.area}とその周辺だけです`)
-    return
+    return false
   }
   settings.home = { x: Math.round(p.x), y: Math.round(p.y) }
+  settings.homeName = name
   picking = false
   selected = 0
   kind = 'shortest'
   save()
   recompute()
+  return true
 }
 
-function locate() {
+function locate(then?: () => void) {
   if (!navigator.geolocation) return toast('この端末では現在地を取得できません')
   navigator.geolocation.getCurrentPosition(
-    (pos) => setHome(toLocal(data.meta, pos.coords.longitude, pos.coords.latitude)),
+    (pos) => {
+      if (setHome(toLocal(data.meta, pos.coords.longitude, pos.coords.latitude), '現在地') && then) then()
+    },
     () => toast('現在地を取得できませんでした。地図をタップして選んでください'),
     { enableHighAccuracy: true, timeout: 10000 },
   )
@@ -395,6 +408,7 @@ function renderSim() {
       <span class="lbl">視点</span>
       <div class="seg">${cams.map(([k, t]) => `<button data-cam="${k}" aria-pressed="${scene.cameraMode === k}">${t}</button>`).join('')}</div>
     </div>
+    ${water ? `<div class="row"><label class="check"><input type="checkbox" id="tint" ${settings.tint ? 'checked' : ''}/> 建物を想定浸水深で色分けする</label></div>` : ''}
     ${timeline && settings.mode === 'flood' ? `
     <h3>堤防が切れたあとの時間の経過（浸水ナビ）</h3>
     <label class="check"><input type="checkbox" id="tl-on" ${tl.on ? 'checked' : ''}/> 時間ごとの浸水のひろがりを表示する</label>
@@ -450,6 +464,13 @@ function renderSim() {
     scene.setCameraMode(b.dataset.cam as CameraMode)
     el.querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
   }))
+  const tint = document.getElementById('tint') as HTMLInputElement | null
+  if (tint) tint.onchange = () => {
+    settings.tint = tint.checked
+    save()
+    scene.setTint(settings.tint)
+    renderLegend()
+  }
   const tlOn = document.getElementById('tl-on') as HTMLInputElement | null
   if (tlOn) tlOn.onchange = () => {
     tl.on = tlOn.checked
@@ -524,12 +545,12 @@ function setWater(level: number) {
   if (o) o.textContent = `${Math.round(sim.water * 100)}%`
 }
 
-function updateHud() {
+function updateHud(dt: number) {
   const hud = $('hud')
   const r = activeRoute()
   if (!sim.line || !r) return
   const p = pointAt(sim.line, sim.dist)
-  scene.placeAvatar(p.x, p.y, p.heading)
+  scene.placeAvatar(p.x, p.y, p.heading, sim.playing, dt, Math.sqrt(Math.min(sim.rate, 4)))
   const leg = r.legs[p.leg]
   const tags: string[] = []
   if (leg?.edge) {
@@ -617,7 +638,9 @@ function renderAbout() {
   $('tab-about').innerHTML = `
     <p class="lead">対象は<b>${meta.area}</b>です。3Dの街のデータがそろっている自治体に限って作っています。</p>
     <h3>使っているデータ</h3>
-    <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}</ul>
+    <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
+      <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
+      <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li></ul>
     <h3>このアプリで分かること・分からないこと</h3>
     <ul class="plain">
       <li>建物 ${data.buildings.length.toLocaleString()}棟のうち、洪水の想定浸水深の値があるのは ${nFlood.toLocaleString()}棟、高潮は ${nSurge.toLocaleString()}棟です。値のない建物は灰色で示し、0mとは扱いません（区域の外なのか、調べられていないのかを、このデータでは区別できません）。</li>
@@ -627,6 +650,7 @@ function renderAbout() {
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
       <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。</li>
       <li>地面の高低差は表示していません。</li>
+      <li>建物の外壁の色と窓は見た目のための模様で、実際の建物の色・窓の位置ではありません。屋根には航空写真の同じ位置の色を貼っています。</li>
     </ul>
     <h3>歩く速さ</h3>
     <p>毎秒1.0m と 毎秒0.5m は、消防庁「津波避難対策推進マニュアル検討会報告書」が避難の計画づくりで示している目安です。分速80m は不動産の表示で使われる平常時の徒歩の基準です。</p>
@@ -639,10 +663,10 @@ function renderLegend() {
     $('legend').innerHTML = `<b>${esc(sc.location)} の堤防が切れた場合（浸水ナビ）</b>${timeline!.data.rankLabels.slice(1).map((l, i) => `<span><i style="background:${RANK_COLORS[i + 1]}"></i>${l}</span>`).join('')}`
     return
   }
-  const water = settings.mode === 'flood' || settings.mode === 'surge'
+  const water = (settings.mode === 'flood' || settings.mode === 'surge') && settings.tint
   $('legend').innerHTML = water
     ? `<b>${MODE_LABEL[settings.mode]}の想定浸水深</b>${DEPTH_BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}<span><i style="background:#c9c9c9"></i>データなし</span>`
-    : '<span><i style="background:#1f8a4c"></i>この災害に対応する避難場所</span><span><i style="background:#9aa39d"></i>対応していない避難場所</span>'
+    : `<span><i style="background:#1f8a4c"></i>「${MODE_LABEL[settings.mode]}」に対応する避難場所</span><span><i style="background:#9aa39d"></i>対応していない避難場所</span>`
 }
 
 function showTab(name: string) {
@@ -652,6 +676,297 @@ function showTab(name: string) {
   }
   if (name !== 'sim' && sim.line) {
     sim.playing = false
+  }
+}
+
+
+// ---------------------------------------------------------------- はじめの画面と、自動で進む案内
+type StoryKind = 'surge' | 'flood' | 'quake'
+const STORIES: { id: StoryKind | 'guide'; title: string; text: string }[] = [
+  { id: 'surge', title: '高潮で、街はどこまで沈むか', text: '想定されている深さまで水を重ね、避難場所まで歩きます' },
+  { id: 'flood', title: '堤防が切れたら、水はいつ届くか', text: '荒川の堤防が切れた想定で、浸水のひろがりを時間を追って見ます' },
+  { id: 'quake', title: '地震のあと、避難場所まで歩く', text: '最寄りの避難場所までの道のりを、街の中を歩いて確かめます' },
+  { id: 'guide', title: '地震の直後に、すること', text: '揺れた瞬間から順番に。住まいと家族に合わせた一覧です' },
+]
+const story = { on: false, run: 0, kind: 'surge' as StoryKind, phase: 'intro' as 'intro' | 'walk' | 'end', cap: '', sub: '' }
+const CANCEL = Symbol('cancel')
+
+function openOnboard(step: 1 | 2) {
+  story.run++
+  story.on = false
+  stopSim()
+  tl.playing = false
+  $('story').hidden = true
+  const el = $('onboard')
+  el.hidden = false
+  if (step === 1) {
+    el.innerHTML = `<div class="sheet">
+      <p class="stepno">1 / 2</p>
+      <h1>お住まいの町を選んでください</h1>
+      <p class="hint">この試作が対応しているのは${esc(data.meta.area)}です。</p>
+      <input id="town-q" type="search" inputmode="text" autocomplete="off" placeholder="町名を入力（例：勝どき、日本橋浜町）" aria-label="町名" />
+      <div id="town-list" class="towns"></div>
+      <div class="row">
+        <button class="btn" id="ob-locate">現在地を使う</button>
+        <button class="btn" id="ob-sample">サンプルで試す（勝どき）</button>
+      </div>
+      <p class="note">選んだ場所はこの端末の中だけに保存し、外部には送りません。町の代表点を自宅の位置として使います。正確な位置には、あとで地図をタップして直せます。</p>
+    </div>`
+    const list = $('town-list')
+    const q = $<HTMLInputElement>('town-q')
+    const fill = () => {
+      const k = q.value.trim().replace(/\s/g, '')
+      const hit = data.towns.filter((t) => t.n.includes(k))
+      list.innerHTML = hit.length
+        ? hit.map((t) => `<button data-town="${esc(t.n)}">${esc(t.n)}</button>`).join('')
+        : `<p class="hint">「${esc(k)}」を含む町名は、${esc(data.meta.area)}の一覧にありません。</p>`
+      list.querySelectorAll<HTMLElement>('[data-town]').forEach((b) => (b.onclick = () => {
+        const t = data.towns.find((x: Town) => x.n === b.dataset.town)!
+        if (setHome({ x: t.x, y: t.y }, t.n)) openOnboard(2)
+      }))
+    }
+    q.oninput = fill
+    fill()
+    $('ob-locate').onclick = () => locate(() => openOnboard(2))
+    $('ob-sample').onclick = () => {
+      if (setHome(toLocal(data.meta, 139.7772, 35.6578), '勝どき（サンプル）')) openOnboard(2)
+    }
+  } else {
+    el.innerHTML = `<div class="sheet">
+      <p class="stepno">2 / 2</p>
+      <h1>何を見ますか</h1>
+      <p class="hint">選ぶと、すぐに3Dの映像が始まります。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
+      <div class="choices">${STORIES.map((s) => `<button data-story="${s.id}"><b>${s.title}</b><span>${s.text}</span></button>`).join('')}</div>
+      <div class="row">
+        <button class="btn" id="ob-back">場所を選び直す</button>
+        <button class="btn" id="ob-detail">自分で操作する</button>
+      </div>
+    </div>`
+    el.querySelectorAll<HTMLElement>('[data-story]').forEach((b) => (b.onclick = () => {
+      el.hidden = true
+      const id = b.dataset.story as StoryKind | 'guide'
+      if (id === 'guide') {
+        leaveStory()
+        showTab('guide')
+      } else runStory(id)
+    }))
+    $('ob-back').onclick = () => openOnboard(1)
+    $('ob-detail').onclick = () => {
+      el.hidden = true
+      leaveStory()
+      showTab('route')
+      if (!settings.seenHelp) openTutorial()
+    }
+  }
+}
+
+/** 案内を終えて、自分で操作する画面にする */
+function leaveStory() {
+  story.run++
+  story.on = false
+  $('story').hidden = true
+  document.body.classList.remove('story-on')
+  scene.setBottomInset(0)
+  scene.resize()
+  renderRoute()
+  renderSim()
+  renderLegend()
+}
+
+function caption(cap: string, sub = '') {
+  story.cap = cap
+  story.sub = sub
+  renderStory()
+}
+
+function renderStory() {
+  const el = $('story')
+  el.hidden = !story.on
+  if (!story.on) return
+  const cams: [CameraMode, string][] = [['follow', '背後'], ['eye', '目線'], ['free', '上空']]
+  const rates = [1, 3, 10, 30]
+  const walk = story.phase === 'walk'
+  el.innerHTML = `
+    <p class="cap">${esc(story.cap)}</p>
+    ${story.sub ? `<p class="sub">${esc(story.sub)}</p>` : ''}
+    ${walk ? `<div class="row">
+      <button class="btn" id="st-play">${sim.playing ? '一時停止' : '再開'}</button>
+      <div class="seg" role="group" aria-label="視点">${cams.map(([k, t]) => `<button data-cam="${k}" aria-pressed="${scene.cameraMode === k}">${t}</button>`).join('')}</div>
+    </div>
+    <div class="row"><span class="lbl">速さ</span><div class="seg" role="group" aria-label="再生の速さ">${rates.map((v) => `<button data-rate="${v}" aria-pressed="${sim.rate === v}">${v}倍</button>`).join('')}</div></div>` : ''}
+    <div class="row">
+      ${story.phase === 'end' ? '<button class="btn" id="st-again">もう一度</button>' : ''}
+      <button class="btn" id="st-other">ほかを見る</button>
+      <button class="btn" id="st-detail">くわしく見る</button>
+    </div>`
+  scene.setBottomInset(el.offsetHeight)
+  $('st-other').onclick = () => openOnboard(2)
+  $('st-detail').onclick = () => {
+    leaveStory()
+    showTab('route')
+    if (!settings.seenHelp) openTutorial()
+  }
+  const again = document.getElementById('st-again')
+  if (again) again.onclick = () => runStory(story.kind)
+  const play = document.getElementById('st-play')
+  if (play) play.onclick = () => {
+    sim.playing = !sim.playing
+    play.textContent = sim.playing ? '一時停止' : '再開'
+  }
+  el.querySelectorAll<HTMLElement>('[data-cam]').forEach((b) => (b.onclick = () => {
+    scene.setCameraMode(b.dataset.cam as CameraMode)
+    el.querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+  }))
+  el.querySelectorAll<HTMLElement>('[data-rate]').forEach((b) => (b.onclick = () => {
+    sim.rate = Number(b.dataset.rate)
+    el.querySelectorAll('[data-rate]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
+  }))
+}
+
+/** 歩き終えたとき（案内の途中なら、まとめを出す） */
+function storyArrived() {
+  if (!story.on || story.phase !== 'walk') return
+  const r = activeRoute()
+  story.phase = 'end'
+  caption(
+    r ? `${r.shelter.name} に着きました。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}` : '着きました',
+    '時間は距離を歩く速さで割った目安で、混雑・信号・がれき・浸水による遅れを含みません。「くわしく見る」で、ほかの避難場所や経路の注意点を確かめられます。',
+  )
+}
+
+async function runStory(kind: StoryKind) {
+  const id = ++story.run
+  const ok = () => {
+    if (id !== story.run) throw CANCEL
+  }
+  const pause = async (sec: number) => {
+    await new Promise((r) => setTimeout(r, sec * 1000))
+    ok()
+  }
+  const home = settings.home
+  if (!home) return openOnboard(1)
+  story.on = true
+  story.kind = kind
+  story.phase = 'intro'
+  document.body.classList.add('story-on')
+  scene.resize()
+  settings.mode = kind
+  selected = 0
+  kind_reset()
+  tl.on = false
+  tl.playing = false
+  save()
+  recompute()
+  setWater(0)
+  scene.frame([[home.x - 1400, home.y - 1400], [home.x + 1400, home.y + 1400]])
+  try {
+    caption('ここが、ご自宅のあたりです', settings.homeName ?? '')
+    await scene.flyToPoint(home.x, home.y, 380, 3.5)
+    ok()
+    await pause(0.8)
+
+    if (kind === 'surge') {
+      caption('高潮で想定されている深さまで、水を重ねます', '東京都の高潮浸水想定です。水位の上がり方は見せ方で、予測ではありません。')
+      sim.water = 0
+      sim.waterAnim = true
+      await pause(8.6)
+      const d = depthAt(data, 'surge', home.x, home.y)
+      caption(
+        d === null ? 'ご自宅の地点には、想定浸水深のデータがありません' : `ご自宅の地点の想定浸水深は ${d.toFixed(1)}m（${depthWords(d)}）`,
+        d === null ? '区域の外なのか、調べられていないのかは、このデータでは区別できません。' : 'まわりの建物の値から求めた目安です。',
+      )
+      await pause(4.5)
+    } else if (kind === 'flood') {
+      if (!timeline) {
+        caption('浸水の時間変化のデータを読み込めませんでした')
+        await pause(3)
+      } else {
+        // 自宅に最も早く水が届く想定を選ぶ。どれも届かなければ最初の想定
+        let best = 0
+        let bestBy = Infinity
+        timeline.data.scenarios.forEach((_, s) => {
+          const a = timeline!.arrival(s, home.x, home.y)
+          if (a && a.by < bestBy) {
+            bestBy = a.by
+            best = s
+          }
+        })
+        const sc = timeline.data.scenarios[best]
+        tl.on = true
+        tl.scn = best
+        tl.shown = -1
+        setTlMinute(sc.minutes[0])
+        renderLegend()
+        caption(`荒川の堤防が ${sc.location} で切れた、という想定です`, '浸水ナビ（国土地理院）のデータです。実際にどこが、いつ切れるかは分かりません。')
+        await scene.flyToPoint(home.x, home.y + 300, 2200, 3)
+        ok()
+        await pause(1.5)
+        const arr = timeline.arrival(best, home.x, home.y)
+        const last = arr ? Math.min(sc.minutes.length - 1, timeline.frameAt(best, arr.by) + 2) : sc.minutes.length - 1
+        for (let i = 0; i <= last; i++) {
+          setTlMinute(sc.minutes[i])
+          caption(`破堤から ${formatSpan(sc.minutes[i])}`, `${sc.location} の堤防が切れた想定（${sc.scale}）`)
+          await pause(0.55)
+        }
+        caption(
+          arr ? `ご自宅の地点には、${arrivalText(arr)}に水が届く想定です` : 'この想定では、ご自宅の地点に水は届きません',
+          arr ? '水が届くまでの時間を「余裕」と考えず、自治体の避難情報が出た時点で動いてください。' : 'ほかの地点の堤防が切れた場合や、ほかの川の想定では、結果が変わります。',
+        )
+        await pause(5.5)
+      }
+    }
+
+    const r = activeRoute()
+    if (!r) {
+      story.phase = 'end'
+      caption(
+        current ? `この範囲には、「${MODE_LABEL[settings.mode]}」に対応する指定緊急避難場所が、国土地理院のデータに登録されていません` : '近くに道路のデータがなく、経路を求められませんでした',
+        current ? '登録がないだけで、自治体が別の形で避難先を定めていることがあります。自治体の公式情報で確かめてください。' : '「くわしく見る」から、地図をタップして自宅の位置を選び直してください。',
+      )
+      return
+    }
+    caption(
+      `最寄りの避難場所は ${r.shelter.name}。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}`,
+      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : '水が来る前に歩く想定で、道のりをたどります。',
+    )
+    await scene.flyToPoints(r.legs.flatMap((l) => l.pts), 2.8)
+    ok()
+    await pause(3)
+    sim.waterAnim = false
+    setWater(0)
+    if (tlActive()) setTlMinute(timeline!.data.scenarios[tl.scn].minutes[0])
+    sim.rate = 3
+    startSim()
+    story.phase = 'walk'
+    caption(`${r.shelter.name} へ歩いています`, 'その地点の浸水の想定や、橋・階段を左上に表示します。')
+  } catch (e) {
+    if (e !== CANCEL) throw e
+  }
+}
+
+function kind_reset() {
+  kind = 'shortest'
+}
+
+function openTutorial() {
+  const el = $('tutorial')
+  el.hidden = false
+  el.innerHTML = `<div class="sheet">
+    <h1>使い方</h1>
+    <ol class="howto">
+      <li><b>町を選ぶ → 見たいものを選ぶ</b><span>選ぶとすぐに3Dの映像が始まります。「ほかを見る」でいつでも選び直せます。</span></li>
+      <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。歩いている間は「上空」の視点で動かせます。</span></li>
+      <li><b>歩く映像</b><span>視点は「背後」「目線」「上空」。速さも変えられます。左上に、経過時間・残りの距離・その地点の浸水の想定が出ます。</span></li>
+      <li><b>くわしく見る</b><span>ほかの避難場所、経路の注意点（橋・階段・想定浸水深）、歩く速さ、水位の重ね合わせ。自宅の位置は「自宅を選び直す」を押してから地図をタップします。</span></li>
+      <li><b>色とマーク</b><span>青い丸＝自宅。緑の柱＝選んだ災害に対応する指定緊急避難場所（灰色は対応していない場所）。経路の橙＝橋・地下道・想定浸水0.5m以上、赤＝3m以上。</span></li>
+    </ol>
+    <p class="note">これは試作で、公的な避難計画やハザードマップの代わりにはなりません。災害時は自治体の公式情報に従ってください。</p>
+    <button class="btn primary" id="tut-close">閉じる</button>
+  </div>`
+  $('tut-close').onclick = () => {
+    el.hidden = true
+    settings.seenHelp = true
+    save()
   }
 }
 
@@ -690,7 +1005,8 @@ async function main() {
   renderGuide()
   renderAbout()
   recompute()
-  if (!settings.home) picking = true
+  $('help').onclick = openTutorial
+  openOnboard(settings.home ? 2 : 1)
 
   let last = performance.now()
   const tick = (now: number) => {
@@ -721,18 +1037,19 @@ async function main() {
           sim.playing = false
           const b = document.getElementById('play')
           if (b) b.textContent = 'もう一度歩く'
+          storyArrived()
         }
       }
-      updateHud()
+      updateHud(dt)
     }
-    scene.render()
+    scene.render(dt)
     requestAnimationFrame(tick)
   }
   requestAnimationFrame(tick)
 
   if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => {})
   // 動作確認用
-  ;(window as unknown as Record<string, unknown>).__app = { scene, sim, settings, setHome, data, tl }
+  ;(window as unknown as Record<string, unknown>).__app = { scene, sim, settings, setHome, data, tl, story }
 }
 
 main()
