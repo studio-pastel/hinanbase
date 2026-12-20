@@ -19,8 +19,11 @@
 
 ### 3Dの見た目について
 
-- 地面と建物の屋根には、国土地理院の航空写真を貼っています。屋根は、写真の同じ位置の色です。
-- **外壁の色と窓は見た目のための模様**で、実際の建物の色や窓の位置ではありません（PLATEAU の LOD1 には外壁の情報がありません）。
+- **建物**：見ている場所の近くは、PLATEAU の LOD2（実際の屋根の形と、航空写真から作られた外壁・屋根の写真つき）を読み込みます。遠くの建物と LOD2 の無い建物は箱の形（LOD1）で、屋根に航空写真の色、外壁に見た目用の窓の模様を付けています。LOD2 の写真は航空写真由来なので、路上の目線ではぼやけて見えます。
+- **LOD2 のデータ（約110MB・170ファイル）は Git に入れていません**（`public/lod2/` は .gitignore）。無い状態でビルドすると、全体が箱の建物で表示されます。作り方は「データの作り直し」の 8。
+- **人**：Microsoft Rocketbox Avatar Library の人体モデルと歩行モーション（MIT License。`public/models/`）。
+- **水位**：建物の壁と地面の、水面より下の部分を濡れた色にし、水面の位置に白い線を引きます。歩く人の横に0.5mごとの赤白の標尺を立て、青い印でその地点の想定の深さを示します。高潮の案内では、家の前の道に人と標尺を立てて深さを見比べる場面があります。
+- 地面には、国土地理院の航空写真を貼っています。
 - 影、空、かすみ、水面の波も見た目のための表現です。水面の高さだけが想定浸水深のデータに基づいています。
 - 建物を想定浸水深で色分けする表示は、「3Dで歩く」のチェックで切り替えます（初期状態は写真のまま）。
 
@@ -56,6 +59,8 @@ npx cap open ios      # または android
 | 建物の形・高さ・想定浸水深 | 3D都市モデル（Project PLATEAU）東京都中央区 2023年度（国土交通省）。[plateau-bridge](https://github.com/pixelx-jp/plateau-bridge) の配布物を加工 | CC BY 4.0 |
 | 指定緊急避難場所 | 国土地理院 指定緊急避難場所データ（2023年12月13日公開分）。[mghs15/skhb-20231213-data](https://github.com/mghs15/skhb-20231213-data) を加工 | 国土地理院コンテンツ利用規約 |
 | 道路・橋・水域 | Overture Maps 2026-12-16.0（OpenStreetMap 由来） | ODbL 1.0 |
+| 外壁写真つきの建物（LOD2） | 3D都市モデル（Project PLATEAU）東京都中央区 2025年度 建築物モデル LOD2 の 3D Tiles（国土交通省）。16,797棟。`tools/build_lod2.mjs` で座標を直し、写真を半分に縮めて変換 | CC BY 4.0 |
+| 歩く人のモデルと動き | [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox)（Male_Adult_08、m_walk_neutral、m_idle_neutral_01）。FBX2glTF で glb に変換 | MIT License（`public/models/LICENSE-Rocketbox.md`） |
 | 地面と屋根の写真 | 国土地理院 シームレス空中写真（地理院タイル、ズーム17）を `tools/fetch_photo.py` でつなぎ合わせて同梱 | 国土地理院コンテンツ利用規約 |
 | 町名の一覧と代表点 | [Geolonia 住所データ](https://github.com/geolonia/japanese-addresses)（元データは国土交通省 位置参照情報ほか） | CC BY 4.0 |
 | 番（街区）ごとの位置 | Overture Maps 2026-12-16.0 の住所データ（OpenAddresses 収録の東京都のデータ）。中央区 98町丁目・2,003点。番までで、号（建物ごと）の位置はない | CC BY 4.0 |
@@ -109,6 +114,9 @@ python3 tools/fetch_photo.py in public/photo
 # 7. 町名と番の一覧。tools/towns_base.json は geolonia/japanese-addresses の
 #    api/ja/東京都/中央区.json を {n: 町名, x, y}（原点からの m）にしたもの。in/ に置いて実行する
 cp tools/towns_base.json in/ && python3 tools/build_towns.py in public/data
+# 8. 外壁写真つきの建物（PLATEAU LOD2）。取得に約550MB、変換後は約110MB
+python3 tools/fetch_lod2.py lod2_src
+node tools/build_lod2.mjs lod2_src public/lod2
 ```
 
 別の自治体にするときは、`tools/` の3本にある対象範囲（`BBOX` / `bb` / タイル番号）を変えます。PLATEAU の建物に浸水深の属性があり、指定緊急避難場所の登録がある自治体であることが条件です。
@@ -125,6 +133,8 @@ cp tools/towns_base.json in/ && python3 tools/build_towns.py in public/data
 2. 浸水ナビの破堤点を増やす（今は2か所）。自宅の地点に最も早く水が届く破堤点を自動で選ぶ。深さの数値（API の GetMaxDepthByTime）を経路上だけ取得する。
 3. 中央区の公式の避難場所情報（最新）と突き合わせる。
 4. 対象の自治体を増やす。
+5. **想定浸水深を2025年度版に更新する。** LOD2 のデータ（2025年度）には東京都高潮浸水想定区域図（令和6年12月）の値が入っているが、このアプリの浸水深は2023年度版（平成30年3月の想定）のままで、建物の形だけが新しい。
+5. 道路データが建物の中を通る区間（通り抜けの通路など）では、歩く人が建物の中を通る。その区間は屋根の上から見下ろす視点に切り替えているが、道路データ側の見直しが必要。自宅・避難場所の建物から道路までの区間は、歩く表示と線から外している。
 5. 実機で試し、建物の描画を軽くする（近くだけ描くなど）。影と写真でメモリと描画の負荷が増えています。
 6. 街の見た目をさらに実物に近づける：PLATEAU の LOD2（外壁の写真つき。中央区は一部の地区で整備）への差し替え、街路樹・信号・横断歩道。
 7. 号（建物ごと）までの住所からの位置合わせ（今は 町 → 番 → 地図でタップ）。同じ番が離れた場所に複数あるときは、最初の1点を表示している。

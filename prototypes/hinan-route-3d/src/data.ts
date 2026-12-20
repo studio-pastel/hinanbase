@@ -26,7 +26,15 @@ export async function loadData(): Promise<AppData> {
       return r.json() as Promise<AppData['photo']>
     }),
   ])
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns }
+  // 外壁写真つきの建物は大きいので同梱しない配り方もある。無ければ箱の建物だけで表示する
+  let lod2: AppData['lod2'] = null
+  try {
+    const r = await fetch('./lod2/index.json')
+    if (r.ok) lod2 = await r.json()
+  } catch {
+    lod2 = null
+  }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2 }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

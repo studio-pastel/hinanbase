@@ -1,6 +1,8 @@
 // 3D 表示。データの座標は東がx・北がy（m）。three.js では X=東, Y=高さ, Z=南 にする。
 import * as THREE from 'three'
 import { MapControls } from 'three/examples/jsm/controls/MapControls.js'
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import type { AppData, Mode, Shelter } from './types'
 import { NO_DEPTH } from './types'
 import type { Leg } from './graph'
@@ -32,6 +34,7 @@ const ROAD_WIDTH: Record<string, number> = {
 // 外壁の色。実際の建物の色のデータは無いので、建物ごとに決まった順で割り当てる見た目上の色
 const WALL_TONES = ['#d9d4c8', '#cfc8bb', '#e2ded6', '#bfc3c4', '#c9b8a3', '#d6cdbf', '#b9b3aa', '#dcd9d2', '#c4a994', '#aab2b8']
 const HORIZON = '#cfe0ee'
+type ColorKey = 'neutral' | 'flood' | 'surge'
 
 export type CameraMode = 'free' | 'follow' | 'eye'
 
@@ -48,10 +51,21 @@ export class Scene3D {
   private sun: THREE.DirectionalLight
   private shadowFocus = new THREE.Vector3(1e9, 0, 0)
   private shadowHalf = 0
-  private wallMesh!: THREE.Mesh
-  private roofMeshes: THREE.Mesh[] = []
-  private wallColors: Record<'neutral' | 'flood' | 'surge', THREE.BufferAttribute> = {} as never
-  private roofColors: Record<'neutral' | 'flood' | 'surge', THREE.BufferAttribute>[] = []
+  /** 箱の建物（LOD1）。外壁写真つきのタイルごとにまとめ、タイルを読み込んだら隠す */
+  private lod1: { mesh: THREE.Mesh; tile: number; wall: boolean; cols: Record<ColorKey, THREE.BufferAttribute> }[] = []
+  private tiles: { state: 'none' | 'loading' | 'ready'; obj: THREE.Object3D | null }[] = []
+  private tileLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
+  private tileClock = 0
+  /** 水面の高さ(0.1m単位)。建物の壁に水の線を描くのに使う */
+  private wetData!: Uint8Array<ArrayBuffer>
+  private wetTex!: THREE.DataTexture
+  private wetUniforms!: { uWet: { value: THREE.Texture }; uGrid: { value: THREE.Vector4 } }
+  private ranks: Uint8Array | null = null
+  private rankFloor: number[] = []
+  private gauge!: THREE.Group
+  private gaugeMark!: THREE.Group
+  private gaugeLabel!: THREE.Sprite
+  private gaugeText = ''
   private roadMesh!: THREE.Mesh
   private waterMeshes: Partial<Record<'flood' | 'surge', THREE.Mesh>> = {}
   private waterUniform = { uLevel: { value: 0 }, uTime: { value: 0 }, uFog: { value: new THREE.Color(HORIZON) } }
@@ -96,9 +110,12 @@ export class Scene3D {
     this.sun.shadow.normalBias = 0.6
     this.scene.add(this.sun, this.sun.target)
 
+    this.buildWet()
     this.buildGround()
     this.buildRoads()
     this.buildBuildings()
+    this.buildGauge()
+    this.human.onReady = () => (this.needsRender = true)
     this.scene.add(this.routeGroup, this.markerGroup)
     this.homeMarker = this.makeHome()
     this.homeMarker.visible = false
@@ -210,12 +227,83 @@ export class Scene3D {
     })
   }
 
+  /** 水面の高さを持つテクスチャ。壁や地面の、水面より下の部分を濡れた色にし、水面の位置に線を引く */
+  private buildWet() {
+    const g = this.data.meta.grid
+    this.wetData = new Uint8Array(g.nx * g.ny)
+    this.wetTex = new THREE.DataTexture(this.wetData, g.nx, g.ny, THREE.RedFormat, THREE.UnsignedByteType)
+    this.wetTex.magFilter = this.wetTex.minFilter = THREE.LinearFilter
+    this.wetTex.needsUpdate = true
+    this.wetUniforms = {
+      uWet: { value: this.wetTex },
+      uGrid: { value: new THREE.Vector4(g.x0 - g.size / 2, g.y0 - g.size / 2, g.nx * g.size, g.ny * g.size) },
+    }
+  }
+
+  private refreshWet() {
+    const g = this.data.meta.grid
+    const w = this.wetData
+    if (this.timelineOn && this.ranks) {
+      for (let k = 0; k < w.length; k++) w[k] = Math.min(255, Math.round(this.rankFloor[this.ranks[k]] * 10))
+    } else if (this.mode === 'flood' || this.mode === 'surge') {
+      const d = this.data.depth[this.mode]
+      const lv = this.waterUniform.uLevel.value / 10 // cm → 0.1m
+      for (let k = 0; k < w.length; k++) w[k] = d[k] === NO_DEPTH ? 0 : Math.min(255, Math.round(d[k] * lv))
+    } else w.fill(0)
+    void g
+    this.wetTex.needsUpdate = true
+  }
+
+  /** いま描いている水面の、その地点での高さ(m) */
+  waterHeightAt(x: number, y: number): number {
+    const g = this.data.meta.grid
+    const i = Math.round((x - g.x0) / g.size), j = Math.round((y - g.y0) / g.size)
+    if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return 0
+    return this.wetData[j * g.nx + i] / 10
+  }
+
+  /** 材質に「水面より下は濡れた色、水面の位置に白い線」を足す */
+  private wetPatch<T extends THREE.Material>(mat: T): T {
+    const prev = mat.onBeforeCompile
+    mat.onBeforeCompile = (sh, r) => {
+      prev.call(mat, sh, r)
+      Object.assign(sh.uniforms, this.wetUniforms)
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWetPos;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvWetPos = (modelMatrix * vec4(transformed, 1.0)).xyz;')
+      sh.fragmentShader = sh.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vWetPos;\nuniform sampler2D uWet;\nuniform vec4 uGrid;')
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          {
+            vec2 wuv = vec2((vWetPos.x - uGrid.x) / uGrid.z, (-vWetPos.z - uGrid.y) / uGrid.w);
+            float wh = texture2D(uWet, wuv).r * 25.5;
+            if (wh > 0.05 && wuv.x > 0.0 && wuv.x < 1.0 && wuv.y > 0.0 && wuv.y < 1.0) {
+              float below = 1.0 - smoothstep(wh - 0.03, wh + 0.03, vWetPos.y);
+              diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(0.38, 0.5, 0.56), below * 0.85);
+              float line = 1.0 - smoothstep(0.03, 0.1, abs(vWetPos.y - wh));
+              diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96, 0.99, 1.0), line * 0.9);
+            }
+          }`)
+    }
+    // 同じ種類の材質でもシェーダーを分けて作らせる
+    const key = mat.customProgramCacheKey.bind(mat)
+    mat.customProgramCacheKey = () => key() + '|wet'
+    return mat
+  }
+
   private buildBuildings() {
     const chunks = this.data.photo.chunks
-    const wall = { pos: [] as number[], nor: [] as number[], uv: [] as number[], seed: [] as number[], idx: [] as number[],
-      neutral: [] as number[], flood: [] as number[], surge: [] as number[] }
-    const roofs = chunks.map(() => ({ pos: [] as number[], uv: [] as number[], idx: [] as number[],
-      neutral: [] as number[], flood: [] as number[], surge: [] as number[] }))
+    const cover = this.data.lod2?.cover ?? null
+    this.tiles = (this.data.lod2?.tiles ?? []).map(() => ({ state: 'none', obj: null }))
+    type Acc = { pos: number[]; nor: number[]; uv: number[]; seed: number[]; idx: number[]; neutral: number[]; flood: number[]; surge: number[] }
+    const acc = (): Acc => ({ pos: [], nor: [], uv: [], seed: [], idx: [], neutral: [], flood: [], surge: [] })
+    const walls = new Map<number, Acc>()
+    const roofs = new Map<string, Acc>()
+    const get = <K>(m: Map<K, Acc>, k: K) => {
+      let a = m.get(k)
+      if (!a) m.set(k, (a = acc()))
+      return a
+    }
     const tones = WALL_TONES.map((c) => new THREE.Color(c))
     this.data.buildings.forEach((b, bi) => {
       const ring = b[6]
@@ -225,8 +313,9 @@ export class Scene3D {
       const tone = tones[Math.floor(hash(bi + 0.5) * tones.length)].toArray()
       const cf = depthColor(b[1] === null ? null : b[1] / 100).toArray()
       const cs = depthColor(b[2] === null ? null : b[2] / 100).toArray()
+      const tile = cover ? cover[bi] : -1
+      const wall = get(walls, tile)
       let cx = 0, cy = 0
-      // 壁
       for (let i = 0; i < n; i++) {
         const j = (i + 1) % n
         const x0 = ring[i * 2] / 10, y0 = ring[i * 2 + 1] / 10
@@ -253,7 +342,7 @@ export class Scene3D {
       let ci = chunks.findIndex((c) => cx >= c.x0 && cx < c.x1 && cy >= c.y0 && cy < c.y1)
       if (ci < 0) ci = 0
       const c = chunks[ci]
-      const r = roofs[ci]
+      const r = get(roofs, `${tile}:${ci}`)
       const contour: THREE.Vector2[] = []
       for (let i = 0; i < n; i++) contour.push(new THREE.Vector2(ring[i * 2] / 10, ring[i * 2 + 1] / 10))
       const base = r.pos.length / 3
@@ -267,17 +356,9 @@ export class Scene3D {
       for (const t of THREE.ShapeUtils.triangulateShape(contour, [])) r.idx.push(base + t[0], base + t[1], base + t[2])
     })
 
-    const geo = new THREE.BufferGeometry()
-    geo.setAttribute('position', new THREE.Float32BufferAttribute(wall.pos, 3))
-    geo.setAttribute('normal', new THREE.Float32BufferAttribute(wall.nor, 3))
-    geo.setAttribute('wallUv', new THREE.Float32BufferAttribute(wall.uv, 2))
-    geo.setAttribute('bseed', new THREE.Float32BufferAttribute(wall.seed, 1))
-    for (const k of ['neutral', 'flood', 'surge'] as const) this.wallColors[k] = new THREE.Float32BufferAttribute(wall[k], 3)
-    geo.setAttribute('color', this.wallColors.neutral)
-    geo.setIndex(wall.idx)
-    const mat = new THREE.MeshLambertMaterial({ vertexColors: true })
-    // 外壁に窓の並びを描く。窓の位置や数のデータは無いので、階高 約3.3m・間口 約3.2m の見た目上の模様
-    mat.onBeforeCompile = (sh) => {
+    const wallMat = new THREE.MeshLambertMaterial({ vertexColors: true })
+    // 外壁写真の無い建物には窓の並びを描く。階高 約3.3m・間口 約3.2m の見た目上の模様
+    wallMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader
         .replace('#include <common>', '#include <common>\nattribute vec2 wallUv;\nattribute float bseed;\nvarying vec2 vWallUv;\nvarying float vSeed;\nvarying float vDist;')
         .replace('#include <begin_vertex>', '#include <begin_vertex>\nvWallUv = wallUv;\nvSeed = bseed;\nvDist = length((modelViewMatrix * vec4(position, 1.0)).xyz);')
@@ -300,40 +381,182 @@ export class Scene3D {
             diffuseColor.rgb *= 0.86 + 0.14 * smoothstep(0.0, 4.0, vWallUv.y);
           }`)
     }
-    this.wallMesh = new THREE.Mesh(geo, mat)
-    this.wallMesh.castShadow = true
-    this.wallMesh.receiveShadow = true
-    this.scene.add(this.wallMesh)
-
+    this.wetPatch(wallMat)
+    const colsOf = (a: Acc) => ({
+      neutral: new THREE.Float32BufferAttribute(a.neutral, 3),
+      flood: new THREE.Float32BufferAttribute(a.flood, 3),
+      surge: new THREE.Float32BufferAttribute(a.surge, 3),
+    })
+    for (const [tile, a] of walls) {
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(a.pos, 3))
+      geo.setAttribute('normal', new THREE.Float32BufferAttribute(a.nor, 3))
+      geo.setAttribute('wallUv', new THREE.Float32BufferAttribute(a.uv, 2))
+      geo.setAttribute('bseed', new THREE.Float32BufferAttribute(a.seed, 1))
+      const cols = colsOf(a)
+      geo.setAttribute('color', cols.neutral)
+      geo.setIndex(a.idx)
+      const mesh = new THREE.Mesh(geo, wallMat)
+      mesh.castShadow = mesh.receiveShadow = true
+      this.scene.add(mesh)
+      this.lod1.push({ mesh, tile, wall: true, cols })
+    }
     const loader = new THREE.TextureLoader()
-    roofs.forEach((r, i) => {
-      if (!r.idx.length) {
-        this.roofColors.push({} as never)
-        return
-      }
-      const rg = new THREE.BufferGeometry()
-      rg.setAttribute('position', new THREE.Float32BufferAttribute(r.pos, 3))
-      rg.setAttribute('uv', new THREE.Float32BufferAttribute(r.uv, 2))
-      const cols = {} as Record<'neutral' | 'flood' | 'surge', THREE.BufferAttribute>
-      for (const k of ['neutral', 'flood', 'surge'] as const) cols[k] = new THREE.Float32BufferAttribute(r[k], 3)
-      this.roofColors.push(cols)
-      rg.setAttribute('color', cols.neutral)
-      rg.setIndex(r.idx)
-      rg.computeVertexNormals()
+    const roofMats = chunks.map((c) => {
       const rm = new THREE.MeshLambertMaterial({ vertexColors: true, color: '#cfcfcf' })
-      this.loadPhoto(loader, chunks[i].file, (tex) => {
+      this.loadPhoto(loader, c.file, (tex) => {
         rm.map = tex
         rm.color.set('#ffffff')
         rm.needsUpdate = true
         this.needsRender = true
       })
-      const mesh = new THREE.Mesh(rg, rm)
-      mesh.castShadow = true
-      mesh.receiveShadow = true
-      this.roofMeshes[i] = mesh
-      this.scene.add(mesh)
+      return rm
     })
+    for (const [key, a] of roofs) {
+      const [tile, ci] = key.split(':').map(Number)
+      const rg = new THREE.BufferGeometry()
+      rg.setAttribute('position', new THREE.Float32BufferAttribute(a.pos, 3))
+      rg.setAttribute('uv', new THREE.Float32BufferAttribute(a.uv, 2))
+      const cols = colsOf(a)
+      rg.setAttribute('color', cols.neutral)
+      rg.setIndex(a.idx)
+      rg.computeVertexNormals()
+      const mesh = new THREE.Mesh(rg, roofMats[ci])
+      mesh.castShadow = mesh.receiveShadow = true
+      this.scene.add(mesh)
+      this.lod1.push({ mesh, tile, wall: false, cols })
+    }
   }
+
+  /** 外壁写真つきの建物を、見ている場所の近くだけ読み込む。離れたら捨てる */
+  private updateTiles(dt: number) {
+    const info = this.data.lod2?.tiles
+    if (!info) return
+    this.tileClock -= dt
+    if (this.tileClock > 0) return
+    this.tileClock = 0.25
+    const f = this.controls.target
+    const camDist = this.camera.position.distanceTo(f)
+    const radius = this.tint || camDist > 2200 ? -1 : this.mobile ? 200 : Math.min(650, Math.max(380, camDist * 0.7))
+    let loading = this.tiles.filter((t) => t.state === 'loading').length
+    const order = info.map((t, i) => {
+      const dx = Math.max(t.x0 - f.x, 0, f.x - t.x1), dy = Math.max(t.y0 + f.z, 0, -f.z - t.y1)
+      return { i, d: Math.hypot(dx, dy) }
+    }).sort((a, b) => a.d - b.d)
+    for (const { i, d } of order) {
+      const t = this.tiles[i]
+      if (d <= radius && t.state === 'none' && loading < 2) {
+        loading++
+        t.state = 'loading'
+        this.tileLoader.load(`./lod2/${info[i].file}`, (gltf) => {
+          gltf.scene.traverse((o) => {
+            const m = o as THREE.Mesh
+            if (!m.isMesh) return
+            const src = m.material as THREE.MeshStandardMaterial
+            if (src.map) src.map.anisotropy = 4
+            // 写真は日陰で暗く写っていることが多いので、少し持ち上げる
+            m.material = this.wetPatch(new THREE.MeshLambertMaterial({ map: src.map, color: src.map ? '#ffffff' : '#c9c5bd', emissive: '#ffffff', emissiveMap: src.map, emissiveIntensity: src.map ? 0.22 : 0 }))
+            src.dispose()
+            m.castShadow = m.receiveShadow = true
+          })
+          t.obj = gltf.scene
+          t.state = 'ready'
+          this.scene.add(gltf.scene)
+          this.showTile(i, true)
+        }, undefined, () => (t.state = 'none'))
+      } else if (t.state === 'ready' && (radius < 0 || d > radius * 1.7 + 80)) {
+        this.showTile(i, false)
+        t.obj!.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh) return
+          m.geometry.dispose()
+          const mat = m.material as THREE.MeshLambertMaterial
+          mat.map?.dispose()
+          mat.dispose()
+        })
+        this.scene.remove(t.obj!)
+        t.obj = null
+        t.state = 'none'
+      }
+    }
+  }
+
+  private showTile(i: number, on: boolean) {
+    for (const l of this.lod1) if (l.tile === i) l.mesh.visible = !on
+    this.renderer.shadowMap.needsUpdate = true
+    this.needsRender = true
+  }
+
+  /** 歩く人の横に立てる標尺。0.5mごとの赤白と、その地点の水面の高さの印 */
+  private buildGauge() {
+    const H = 6
+    const cv = document.createElement('canvas')
+    cv.width = 64
+    cv.height = 768
+    const c = cv.getContext('2d')!
+    for (let k = 0; k < 12; k++) {
+      c.fillStyle = k % 2 ? '#ffffff' : '#d32f2f'
+      c.fillRect(0, cv.height - (k + 1) * 64, 64, 64)
+    }
+    c.fillStyle = '#111'
+    c.font = 'bold 30px sans-serif'
+    c.textAlign = 'center'
+    for (let mtr = 1; mtr <= 5; mtr++) c.fillText(`${mtr}m`, 32, cv.height - mtr * 128 + 12)
+    const tex = new THREE.CanvasTexture(cv)
+    tex.colorSpace = THREE.SRGBColorSpace
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.16, H, 0.04), new THREE.MeshBasicMaterial({ map: tex }))
+    pole.position.y = H / 2
+    this.gauge = new THREE.Group()
+    this.gauge.add(pole)
+    this.gaugeMark = new THREE.Group()
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.07, 0.07), new THREE.MeshBasicMaterial({ color: '#0d47a1' }))
+    this.gaugeLabel = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }))
+    this.gaugeLabel.scale.set(1.7, 0.425, 1)
+    this.gaugeLabel.position.set(1.0, 0.32, 0)
+    this.gaugeLabel.renderOrder = 20
+    this.gaugeMark.add(bar, this.gaugeLabel)
+    this.gauge.add(this.gaugeMark)
+    this.gauge.visible = false
+    this.scene.add(this.gauge)
+  }
+
+  /**
+   * 標尺に出す深さ。null なら標尺を消す。
+   * depth は想定されている深さ(m)、text はその表示（「想定 2.3m」など）
+   */
+  setGauge(depth: number | null, text = '') {
+    this.gaugeOn = depth !== null
+    if (depth === null) {
+      this.gauge.visible = false
+      return
+    }
+    this.gaugeMark.visible = depth > 0.02
+    this.gaugeMark.position.y = depth
+    if (text !== this.gaugeText) {
+      this.gaugeText = text
+      const cv = document.createElement('canvas')
+      cv.width = 512
+      cv.height = 128
+      const c = cv.getContext('2d')!
+      c.fillStyle = '#0d47a1'
+      c.beginPath()
+      c.roundRect(4, 14, 504, 100, 22)
+      c.fill()
+      c.fillStyle = '#fff'
+      c.font = 'bold 60px system-ui, sans-serif'
+      c.textAlign = 'center'
+      c.textBaseline = 'middle'
+      c.fillText(text, 256, 66)
+      const old = this.gaugeLabel.material.map
+      const tex = new THREE.CanvasTexture(cv)
+      tex.colorSpace = THREE.SRGBColorSpace
+      this.gaugeLabel.material.map = tex
+      this.gaugeLabel.material.needsUpdate = true
+      old?.dispose()
+    }
+  }
+
+  private gaugeOn = false
 
   /** 歩く視点のときだけ出す路面。写真は地上で見ると粗いので、道の形を重ねる */
   private buildRoads() {
@@ -434,8 +657,8 @@ export class Scene3D {
           if (vD < 0.03) discard;
           float t = clamp(vD / 4.0, 0.0, 1.0);
           // 濁った水の色。浅いところは地面が透け、深いところは濃くなる
-          vec3 shallow = vec3(0.47, 0.52, 0.47);
-          vec3 deep = vec3(0.20, 0.30, 0.34);
+          vec3 shallow = vec3(0.36, 0.50, 0.55);
+          vec3 deep = vec3(0.13, 0.29, 0.42);
           vec3 col = mix(shallow, deep, t);
           float near = 1.0 - smoothstep(60.0, 400.0, vDist);
           float w = wave(vW.xz) * near;
@@ -443,7 +666,7 @@ export class Scene3D {
           // 遠くの水面は空を映して明るく見える
           float graze = smoothstep(80.0, 1500.0, vDist);
           col = mix(col, vec3(0.62, 0.72, 0.80), graze * 0.55);
-          float alpha = mix(0.55, 0.9, t);
+          float alpha = mix(0.72, 0.94, t);
           float fog = smoothstep(900.0, 6500.0, vDist);
           gl_FragColor = vec4(mix(col, uFog, fog), alpha);
         }`,
@@ -476,8 +699,8 @@ export class Scene3D {
   // ---------------------------------------------------------------- 表示の切り替え
   private applyColors() {
     const key = this.tint && !this.timelineOn && (this.mode === 'flood' || this.mode === 'surge') ? this.mode : 'neutral'
-    this.wallMesh.geometry.setAttribute('color', this.wallColors[key])
-    this.roofMeshes.forEach((m, i) => m.geometry.setAttribute('color', this.roofColors[i][key]))
+    for (const l of this.lod1) l.mesh.geometry.setAttribute('color', l.cols[key])
+    this.refreshWet()
     this.needsRender = true
   }
 
@@ -494,6 +717,7 @@ export class Scene3D {
   /** 建物を想定浸水深で色分けするかどうか。しないときは写真と外壁の色のまま */
   setTint(on: boolean) {
     this.tint = on
+    this.tileClock = 0
     this.applyColors()
   }
 
@@ -501,6 +725,7 @@ export class Scene3D {
   setWaterLevel(level: number) {
     this.waterUniform.uLevel.value = level
     if (!this.timelineOn && (this.mode === 'flood' || this.mode === 'surge')) this.waterMesh(this.mode).visible = level > 0
+    this.refreshWet()
     this.needsRender = true
   }
 
@@ -511,6 +736,7 @@ export class Scene3D {
   setRanks(ranks: Uint8Array | null, floor: number[]) {
     if (!ranks) {
       if (this.rankMesh) this.rankMesh.visible = false
+      this.ranks = null
       if (this.timelineOn) {
         this.timelineOn = false
         this.setMode(this.mode)
@@ -581,6 +807,9 @@ export class Scene3D {
       col.setXYZ(k, c.r, c.g, c.b)
     }
     pos.needsUpdate = wet.needsUpdate = col.needsUpdate = true
+    this.ranks = ranks
+    this.rankFloor = floor
+    if (this.timelineOn) this.refreshWet()
     this.rankMesh.visible = true
     if (!this.timelineOn) {
       this.timelineOn = true
@@ -593,6 +822,12 @@ export class Scene3D {
     this.homeMarker.position.set(x, 0, -y)
     this.hasHome = true
     this.homeMarker.visible = this.cameraMode === 'free'
+    this.needsRender = true
+  }
+
+  /** 自宅の印を一時的に隠す（人と標尺を近くで見せるとき） */
+  showHome(on: boolean) {
+    this.homeMarker.visible = on && this.hasHome && this.cameraMode === 'free'
     this.needsRender = true
   }
 
@@ -636,11 +871,11 @@ export class Scene3D {
     const base = new THREE.Color('#1976d2')
     const warn = new THREE.Color('#d32f2f')
     const mid = new THREE.Color('#ef6c00')
-    const off = new THREE.Color('#6b7785')
     for (const leg of legs) {
       let c = base
-      if (!leg.edge) c = off
-      else {
+      // 道路データのない区間（建物の中から道路まで）は、建物を突き抜ける線になるので描かない
+      if (!leg.edge) continue
+      {
         const d = edgeDepth(leg.edge, mode)
         if (leg.edge[4] || leg.edge[5]) c = mid
         if (d !== null && d >= 0.5) c = d >= 3 ? warn : mid
@@ -663,11 +898,16 @@ export class Scene3D {
     const geo = new THREE.BufferGeometry()
     geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
     geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3))
-    this.routeMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: this.cameraMode !== 'free', transparent: true, opacity: 0.9 })
-    const m = new THREE.Mesh(geo, this.routeMat)
-    m.renderOrder = 10
+    // 建物に隠れる部分は薄く、見えている部分は濃く描く（屋根の上を通っているように見せない）
+    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, transparent: true, opacity: 0.95 }))
+    m.renderOrder = 4 // 水面より先に描き、水の下に沈んで見えるようにする
     m.frustumCulled = false
-    this.routeGroup.add(m)
+    this.routeMat = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.22 })
+    const ghost = new THREE.Mesh(geo, this.routeMat)
+    ghost.renderOrder = 9
+    ghost.frustumCulled = false
+    ghost.visible = this.cameraMode === 'free'
+    this.routeGroup.add(m, ghost)
     this.applyRouteWidth()
   }
 
@@ -738,7 +978,7 @@ export class Scene3D {
     const ray = new THREE.Raycaster()
     ray.setFromCamera(ndc, this.camera)
     // 建物をタップしたときは、その建物の位置にする（地面まで突き抜けると奥にずれる）
-    const hits = ray.intersectObjects([this.wallMesh, ...this.roofMeshes.filter(Boolean)], false)
+    const hits = ray.intersectObjects(this.lod1.map((l) => l.mesh), false)
     if (hits.length) return { x: hits[0].point.x, y: -hits[0].point.z }
     const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
     return hit ? { x: hit.x, y: -hit.z } : null
@@ -758,14 +998,40 @@ export class Scene3D {
     d = Math.atan2(Math.sin(d), Math.cos(d))
     g.rotation.y += g.visible ? d * Math.min(1, dt * 8) : d
     g.visible = this.cameraMode !== 'eye'
-    g.scale.setScalar(this.cameraMode === 'free' ? Math.max(1, this.camera.position.distanceTo(g.position) / 55) : 1)
+    this.avatarOn = true
+    // 上空から見るときは小さすぎて見えないので、離れた分だけ大きく描く
+    const big = this.cameraMode === 'free' ? Math.max(1, this.camera.position.distanceTo(g.position) / 90) : 1
+    g.scale.setScalar(big)
     this.human.update(dt, moving, pace)
+    const h = -g.rotation.y
+    const fx = Math.sin(h), fz = -Math.cos(h)
+    // 標尺は進む向きの右側に立てる
+    this.gauge.visible = this.gaugeOn
+    this.gauge.position.set(x - fz * 0.75 + fx * 0.3, 0, -y + fx * 0.75 + fz * 0.3)
+    this.gauge.rotation.y = g.rotation.y
+    this.gauge.scale.setScalar(big)
     if (this.cameraMode !== 'free') {
-      const h = -g.rotation.y
-      const fx = Math.sin(h), fz = -Math.cos(h)
       const eye = this.cameraMode === 'eye'
-      const want = eye ? new THREE.Vector3(x + fx * 0.1, 1.58, -y + fz * 0.1) : new THREE.Vector3(x - fx * 6.2, 3.1, -y - fz * 6.2)
-      const look = eye ? new THREE.Vector3(x + fx * 12, 1.45, -y + fz * 12) : new THREE.Vector3(x + fx * 5, 1.35, -y + fz * 5)
+      const water = this.waterHeightAt(x, y)
+      const head = new THREE.Vector3(x, 1.5, -y)
+      let want: THREE.Vector3
+      if (eye) want = new THREE.Vector3(x + fx * 0.1, 1.58, -y + fz * 0.1)
+      else {
+        // 水面より上から見る。後ろに建物があるときは、壁の手前まで寄る
+        want = new THREE.Vector3(x - fx * 5.6, Math.max(2.7, water + 1.5), -y - fz * 5.6)
+        const dir = want.clone().sub(head)
+        const len = dir.length()
+        this.camRay.set(head, dir.normalize())
+        this.camRay.far = len + 0.6
+        const hit = this.camRay.intersectObjects(this.wallMeshes(), false)[0]
+        if (hit) want = head.clone().addScaledVector(dir, Math.max(0.8, hit.distance - 0.6)).setY(Math.max(want.y, 2.2))
+        // 道が建物の中を通っている区間（通り抜けの通路など）では、屋根の上から見下ろす
+        this.camRay.set(new THREE.Vector3(x, 900, -y), new THREE.Vector3(0, -1, 0))
+        this.camRay.far = 900
+        const roof = this.camRay.intersectObjects(this.roofList(), false)[0]
+        if (roof && roof.point.y > 2.5) want = new THREE.Vector3(x - fx * 10, roof.point.y + 28, -y - fz * 10)
+      }
+      const look = eye ? new THREE.Vector3(x + fx * 12, 1.45, -y + fz * 12) : new THREE.Vector3(x + fx * 5, 1.3, -y + fz * 5)
       const k = this.snap ? 1 : Math.min(1, dt * 4.5)
       this.snap = false
       this.camera.position.lerp(want, k)
@@ -773,6 +1039,43 @@ export class Scene3D {
       this.camera.lookAt(this.controls.target)
     }
     this.needsRender = true
+  }
+
+  private camRay = new THREE.Raycaster()
+
+  /** 地点 (x, y) を、建物にさえぎられにくい向きから見るカメラの位置を探す */
+  clearView(x: number, y: number, dist: number, height: number): THREE.Vector3 {
+    const head = new THREE.Vector3(x, 1.5, -y)
+    let best = new THREE.Vector3(x - dist * 0.6, height, -y + dist * 0.8)
+    let bestFree = -1
+    let bestDir = new THREE.Vector3(0, 0, 1)
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2
+      const cand = new THREE.Vector3(x + Math.sin(a) * dist, height, -y + Math.cos(a) * dist)
+      const dir = cand.clone().sub(head)
+      const len = dir.length()
+      this.camRay.set(head, dir.normalize())
+      this.camRay.far = len
+      const hit = this.camRay.intersectObjects(this.wallMeshes(), false)[0]
+      const free = hit ? hit.distance : len + 1
+      if (free > bestFree) {
+        bestFree = free
+        best = cand
+        bestDir = dir.clone()
+      }
+      if (!hit) break
+    }
+    // どの向きも建物に当たるときは、いちばん開けた向きの壁の手前まで寄る
+    if (bestFree < dist) best = head.clone().addScaledVector(bestDir, Math.max(7, bestFree - 0.8)).setY(height)
+    return best
+  }
+  private wallList: THREE.Mesh[] | null = null
+  private roofs: THREE.Mesh[] | null = null
+  private roofList() {
+    return (this.roofs ??= this.lod1.filter((l) => !l.wall).map((l) => l.mesh))
+  }
+  private wallMeshes() {
+    return (this.wallList ??= this.lod1.filter((l) => l.wall).map((l) => l.mesh))
   }
 
   private snap = false
@@ -786,10 +1089,10 @@ export class Scene3D {
     this.homeMarker.visible = m === 'free' && this.hasHome
     this.markerGroup.visible = m === 'free'
     this.roadMesh.visible = m !== 'free'
-    if (this.routeMat) this.routeMat.depthTest = m !== 'free'
+    if (this.routeGroup.children[1]) this.routeGroup.children[1].visible = m === 'free'
     this.applyRouteWidth()
     if (m !== 'free' && was === 'free') this.snap = true
-    if (m === 'free' && was !== 'free' && this.human.group.visible) {
+    if (m === 'free' && was !== 'free' && this.avatarOn) {
       // 歩く視点から戻るときは、歩いている人の上空へ引く
       const a = this.human.group.position
       this.controls.target.set(a.x, 0, a.z)
@@ -799,8 +1102,12 @@ export class Scene3D {
     this.needsRender = true
   }
 
+  private avatarOn = false
+
   hideAvatar() {
+    this.avatarOn = false
     this.human.group.visible = false
+    this.gauge.visible = false
     this.needsRender = true
   }
 
@@ -839,6 +1146,7 @@ export class Scene3D {
         f.done()
       }
     } else if (this.cameraMode === 'free') this.controls.update()
+    this.updateTiles(dt)
     // 水面は波を動かすので描き続ける
     if (this.waterUniform.uLevel.value > 0 && !this.timelineOn && (this.mode === 'flood' || this.mode === 'surge')) {
       this.waterUniform.uTime.value += dt

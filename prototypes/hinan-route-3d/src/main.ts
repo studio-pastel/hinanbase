@@ -346,6 +346,12 @@ function simStart(r: Route): number {
   return r.legs[0] && !r.legs[0].edge ? r.legs[0].len : 0
 }
 
+/** 避難場所の建物の中へ直線で入る最後の区間も、歩く表示から外す */
+function simEnd(r: Route, total: number): number {
+  const last = r.legs[r.legs.length - 1]
+  return last && !last.edge && r.legs.length > 1 ? total - last.len : total
+}
+
 function stopSim() {
   sim.playing = false
   sim.line = null
@@ -442,7 +448,7 @@ function renderSim() {
   $('play').onclick = () => {
     if (!sim.line) startSim()
     else {
-      if (sim.dist >= sim.line.total) sim.dist = simStart(r)
+      if (sim.dist >= simEnd(r, sim.line.total) - 0.01) sim.dist = simStart(r)
       sim.playing = !sim.playing
       renderSim()
     }
@@ -567,11 +573,14 @@ function updateHud(dt: number) {
     applyTimeline()
     const now = tlNow()
     const rank = timeline!.rankAt(tl.scn, timeline!.frameAt(tl.scn, now), p.x, p.y)
+    scene.setGauge(timeline!.data.rankFloor[rank], rank === 0 ? '' : `浸水 ${timeline!.data.rankLabels[rank]}`)
     depth = `<div class="depth">破堤から ${formatSpan(now)}<br/>この地点の浸水 <b>${timeline!.data.rankLabels[rank]}</b></div>`
   } else if (settings.mode === 'flood' || settings.mode === 'surge') {
     const d = depthAt(data, settings.mode, p.x, p.y)
+    scene.setGauge(d, d === null ? '' : `想定 ${d.toFixed(1)}m`)
     depth = `<div class="depth">この地点の想定浸水深 <b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b>${d === null ? '' : `<span>${depthWords(d)}</span>`}</div>`
   }
+  else scene.setGauge(null)
   const dHere = depthAt(data, settings.mode, p.x, p.y)
   const under = !tlActive() && scene.cameraMode !== 'free' && dHere !== null && dHere * sim.water > scene.eyeHeight
   $('view').classList.toggle('underwater', under)
@@ -579,7 +588,7 @@ function updateHud(dt: number) {
   const sec = sim.dist / speed().mps
   $('legend').hidden = true
   hud.hidden = false
-  hud.innerHTML = `<div class="time">${Math.floor(sec / 60)}分${String(Math.floor(sec % 60)).padStart(2, '0')}秒<span>あと ${m(sim.line.total - sim.dist)}</span></div>${depth}<div class="tags">${tags.join('')}</div>`
+  hud.innerHTML = `<div class="time">${Math.floor(sec / 60)}分${String(Math.floor(sec % 60)).padStart(2, '0')}秒<span>あと ${m(Math.max(0, simEnd(r, sim.line.total) - sim.dist))}</span></div>${depth}<div class="tags">${tags.join('')}</div>`
   const scrub = document.getElementById('scrub') as HTMLInputElement | null
   if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round((sim.dist / sim.line.total) * 1000))
   const pos = document.getElementById('profile-pos')
@@ -641,6 +650,8 @@ function renderAbout() {
     <p class="lead">対象は<b>${meta.area}</b>です。3Dの街のデータがそろっている自治体に限って作っています。</p>
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
+      ${data.lod2 ? `<li><b>外壁写真つきの建物</b><br/>${esc(data.lod2.source)}（国土交通省、CC BY 4.0）<small>外壁と屋根の写真は航空写真から作られたもので、路上の目線ではぼやけて見えます。近くの建物だけ読み込み、遠くは箱の形で表示します。</small></li>` : ''}
+      <li><b>歩く人のモデルと歩行の動き</b><br/>Microsoft Rocketbox Avatar Library（Microsoft、MIT License）</li>
       <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
       <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li>
       <li><b>番（街区）ごとの位置</b><br/>Overture Maps の住所データ（OpenAddresses 収録の東京都のデータ、CC BY 4.0）<small>番までの位置で、号（建物ごと）の位置はありません。自宅の建物は地図で選んでください。</small></li></ul>
@@ -653,7 +664,8 @@ function renderAbout() {
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
       <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。</li>
       <li>地面の高低差は表示していません。</li>
-      <li>建物の外壁の色と窓は見た目のための模様で、実際の建物の色・窓の位置ではありません。屋根には航空写真の同じ位置の色を貼っています。</li>
+      <li>近くの建物は PLATEAU の外壁写真つきモデル（LOD2）です。遠くの建物と、LOD2 の無い建物は箱の形で、その外壁の色と窓は見た目のための模様です。</li>
+      <li>建物の壁の白い線と濡れた色は、その場所の水面の高さです。歩く人の横の標尺は0.5mごとの赤白で、青い印がその地点の想定の深さです。</li>
     </ul>
     <h3>歩く速さ</h3>
     <p>毎秒1.0m と 毎秒0.5m は、消防庁「津波避難対策推進マニュアル検討会報告書」が避難の計画づくりで示している目安です。分速80m は不動産の表示で使われる平常時の徒歩の基準です。</p>
@@ -661,6 +673,8 @@ function renderAbout() {
 }
 
 function renderLegend() {
+  // 自動の案内の間は、凡例は時間変化の色分けのときだけ出す
+  $('legend').classList.toggle('min', story.on && !tlActive())
   if (tlActive()) {
     const sc = timeline!.data.scenarios[tl.scn]
     $('legend').innerHTML = `<b>${esc(sc.location)} の堤防が切れた場合（浸水ナビ）</b>${timeline!.data.rankLabels.slice(1).map((l, i) => `<span><i style="background:${RANK_COLORS[i + 1]}"></i>${l}</span>`).join('')}`
@@ -898,6 +912,9 @@ function storyArrived() {
   if (!story.on || story.phase !== 'walk') return
   const r = activeRoute()
   story.phase = 'end'
+  // 着いたら上空に引いて、歩いた道のり全体を見せる
+  scene.setCameraMode('free')
+  if (r) scene.flyToPoints(r.legs.flatMap((l) => l.pts), 2.5)
   caption(
     r ? `${r.shelter.name} に着きました。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}` : '着きました',
     '時間は距離を歩く速さで割った目安で、混雑・信号・がれき・浸水による遅れを含みません。「くわしく見る」で、ほかの避難場所や経路の注意点を確かめられます。',
@@ -943,9 +960,25 @@ async function runStory(kind: StoryKind) {
       const d = depthAt(data, 'surge', home.x, home.y)
       caption(
         d === null ? 'ご自宅の地点には、想定浸水深のデータがありません' : `ご自宅の地点の想定浸水深は ${d.toFixed(1)}m（${depthWords(d)}）`,
-        d === null ? '区域の外なのか、調べられていないのかは、このデータでは区別できません。' : 'まわりの建物の値から求めた目安です。',
+        d === null ? '区域の外なのか、調べられていないのかは、このデータでは区別できません。' : '家の前の道に、身長1.7mの人と標尺（赤白0.5mごと）を立てます。青い印がその地点の想定の深さです。',
       )
-      await pause(4.5)
+      // 家の前の道に人と標尺を立てて、深さを見比べられるようにする
+      const r0 = activeRoute()
+      if (r0 && d !== null) {
+        const leg = r0.legs.find((l) => l.edge)
+        const [px, py] = leg ? leg.pts[0] : [home.x, home.y]
+        const [qx, qy] = leg ? leg.pts[1] : [home.x, home.y + 1]
+        scene.showHome(false)
+        const dp = depthAt(data, 'surge', px, py) ?? d
+        scene.setGauge(dp, `想定 ${dp.toFixed(1)}m`)
+        scene.placeAvatar(px, py, Math.atan2(qx - px, qy - py), false, 0)
+        await scene.flyTo(scene.clearView(px, py, 14, Math.max(4.5, d + 2.5)), scene.camera.position.clone().set(px, Math.max(1.4, d * 0.6), -py), 3)
+        ok()
+        await pause(5)
+        scene.hideAvatar()
+        scene.setGauge(null)
+        scene.showHome(true)
+      } else await pause(4.5)
     } else if (kind === 'flood') {
       if (!timeline) {
         caption('浸水の時間変化のデータを読み込めませんでした')
@@ -997,18 +1030,18 @@ async function runStory(kind: StoryKind) {
     }
     caption(
       `最寄りの避難場所は ${r.shelter.name}。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}`,
-      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : '水が来る前に歩く想定で、道のりをたどります。',
+      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : kind === 'surge' ? '想定の深さの水を重ねたまま、道のりをたどります。' : '水が来る前に歩く想定で、道のりをたどります。',
     )
     await scene.flyToPoints(r.legs.flatMap((l) => l.pts), 2.8)
     ok()
     await pause(3)
     sim.waterAnim = false
-    setWater(0)
+    setWater(kind === 'surge' ? 1 : 0)
     if (tlActive()) setTlMinute(timeline!.data.scenarios[tl.scn].minutes[0])
     sim.rate = 3
     startSim()
     story.phase = 'walk'
-    caption(`${r.shelter.name} へ歩いています`, 'その地点の浸水の想定や、橋・階段を左上に表示します。')
+    caption(`${r.shelter.name} へ歩いています`, kind === 'surge' ? '赤白の標尺は0.5mごと。青い印が、その地点の想定の深さです。実際には、水が来る前に避難を終えることが前提です。' : 'その地点の浸水の想定や、橋・階段を左上に表示します。')
   } catch (e) {
     if (e !== CANCEL) throw e
   }
@@ -1105,8 +1138,9 @@ async function main() {
     if (sim.line) {
       if (sim.playing) {
         sim.dist += speed().mps * sim.rate * dt
-        if (sim.dist >= sim.line.total) {
-          sim.dist = sim.line.total
+        const end = simEnd(activeRoute()!, sim.line.total)
+        if (sim.dist >= end) {
+          sim.dist = end
           sim.playing = false
           const b = document.getElementById('play')
           if (b) b.textContent = 'もう一度歩く'
