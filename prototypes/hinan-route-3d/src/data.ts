@@ -12,7 +12,7 @@ async function grid(name: string): Promise<Uint16Array> {
 }
 
 export async function loadData(): Promise<AppData> {
-  const [meta, buildings, roads, shelters, water, flood, surge, towns, photo] = await Promise.all([
+  const [meta, buildings, roads, shelters, water, flood, surge, towns] = await Promise.all([
     json<AppData['meta']>('meta.json'),
     json<AppData['buildings']>('buildings.json'),
     json<AppData['roads']>('roads.json'),
@@ -21,27 +21,7 @@ export async function loadData(): Promise<AppData> {
     grid('depth_flood.json'),
     grid('depth_surge.json'),
     json<AppData['towns']>('towns.json'),
-    fetch('./photo/photo.json').then((r) => {
-      if (!r.ok) throw new Error('photo.json を読み込めませんでした')
-      return r.json() as Promise<AppData['photo']>
-    }),
   ])
-  // 外壁写真つきの建物は大きいので同梱しない配り方もある。無ければ箱の建物だけで表示する
-  let lod2: AppData['lod2'] = null
-  try {
-    const r = await fetch('./lod2/index.json')
-    if (r.ok) lod2 = await r.json()
-  } catch {
-    lod2 = null
-  }
-  // 道路・設備・木（PLATEAU LOD3）も、同梱されていなければ使わない
-  let street: AppData['street'] = null
-  try {
-    const r = await fetch('./street/index.json')
-    if (r.ok) street = await r.json()
-  } catch {
-    street = null
-  }
   // 交差点の名前は無くても動かす
   let signals: AppData['signals'] = []
   let stations: AppData['stations'] = []
@@ -67,7 +47,7 @@ export async function loadData(): Promise<AppData> {
   } catch {
     exterior = {}
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, street, signals, stations, bridges, waters, exterior }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, towns, signals, stations, bridges, waters, exterior }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

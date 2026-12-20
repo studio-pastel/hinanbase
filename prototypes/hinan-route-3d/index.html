@@ -6,14 +6,13 @@
     <meta name="theme-color" content="#0f172a" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-    <title>ひなんルート3D（試作）</title>
-    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。自宅の場所を選ぶと、最寄りの指定緊急避難場所が航空写真つきのカードで示され、3Dの街の中を歩く映像で道のりを確かめられる。通りと交差点の名前による道案内、徒歩時間、経路沿いの想定浸水深、橋や階段、洪水・高潮の水位表示、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
+    <title>ひなんルート（試作）</title>
+    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。自宅の場所を選ぶと、最寄りの指定緊急避難場所までの経路が平面の地図に示される。通りと交差点の名前による道案内、徒歩時間、経路に沿った想定浸水深の帯、その地点の水位を大人・こども・ベビーカー・車椅子の図で比べる表示、破堤からの時間ごとの浸水、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
   </head>
   <body>
     <div id="app">
       <main>
         <canvas id="canvas"></canvas>
-        <div id="labels"></div>
         <div id="top">
           <div id="left">
             <button id="place" type="button" hidden></button>
@@ -21,7 +20,7 @@
             <div id="legend" hidden></div>
           </div>
           <div id="tools">
-            <button id="compass" type="button" aria-label="北を上にする" title="北を上にする"><svg viewBox="0 0 24 24"><path d="M12 3l4 9h-8z" fill="#dc2626"/><path d="M12 21l-4-9h8z" fill="#94a3b8"/></svg><span>北</span></button>
+            <button id="compass" type="button" aria-label="経路の全体を表示する" title="経路の全体を表示する"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
             <button id="help" type="button" aria-label="使い方と注意">？</button>
           </div>
         </div>

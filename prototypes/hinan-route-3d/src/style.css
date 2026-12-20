@@ -47,8 +47,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 /* 方位と使い方 */
 #tools { display: flex; flex-direction: column; gap: 8px; pointer-events: none !important; flex: none; }
 #tools button { pointer-events: auto; width: 42px; height: 42px; border-radius: 13px; border: 0; background: #fff; box-shadow: var(--shadow); font-weight: 800; font-size: 15px; color: var(--ink); display: grid; place-items: center; position: relative; }
-#compass svg { width: 26px; height: 26px; }
-#compass span { display: none; }
+#compass svg { width: 22px; height: 22px; }
 #app.walking #tools { position: absolute; right: 0; top: calc(100% + 8px); }
 .notice { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; font-size: 13px; line-height: 1.6; }
 .notice b { display: block; font-size: 14px; }
@@ -133,13 +132,18 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 #dock.walking { gap: 10px; padding: 10px 14px 12px; }
 #dock .hud3 { border-top: 0; padding-top: 2px; }
 #dock .hud3 .stop { background: #fee2e2; color: #dc2626; margin-left: 8px; }
-#dock .band { --band: #e2e8f0; display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-left: 8px solid var(--band); background: color-mix(in srgb, var(--band) 38%, #fff); border-radius: 12px; padding: 8px 10px; text-align: left; }
-#dock .band b { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
-#dock .band span { font-size: 12px; line-height: 1.4; flex: 1; min-width: 0; }
-#dock .band em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--accent); white-space: nowrap; }
-#dock .fig { background: var(--bg); border-radius: 12px; padding: 8px 10px 2px; }
-#dock .fig svg { width: 100%; height: auto; display: block; max-height: 150px; }
-#dock .fig p { margin: 4px 0 8px; font-size: 12.5px; color: var(--sub); }
+#dock .here { display: flex; gap: 10px; align-items: stretch; }
+#dock .fig { flex: 1.25; min-width: 0; background: var(--bg); border-radius: 12px; padding: 6px 6px 0; display: grid; align-items: end; }
+#dock .fig svg { width: 100%; height: auto; display: block; max-height: 132px; }
+#dock .band { --band: #e2e8f0; flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; border-left: 8px solid var(--band); background: color-mix(in srgb, var(--band) 38%, #fff); border-radius: 12px; padding: 8px 10px; }
+#dock .band small { font-size: 11px; color: #475569; font-weight: 700; }
+#dock .band b { font-size: 30px; line-height: 1.15; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+#dock .band span { font-size: 11.5px; line-height: 1.45; }
+#dock .strip p { margin: 0 0 4px; font-size: 11.5px; font-weight: 700; color: #475569; display: flex; justify-content: space-between; gap: 8px; }
+#dock .strip p em { font-style: normal; font-weight: 500; color: var(--sub); }
+#dock .strip .profile { margin-top: 0; height: 56px; }
+#dock.walking .strip .profile { height: 40px; }
+#dock .strip small { display: block; margin-top: 4px; font-size: 11.5px; line-height: 1.45; color: var(--sub); }
 #dock .tline { display: flex; align-items: center; gap: 8px; }
 #dock .tline .icon { width: 40px; height: 40px; }
 #dock .track { position: relative; flex: 1; min-width: 0; height: 40px; }
@@ -278,3 +282,9 @@ body.pinning #labels { display: none; }
   #dock h2 { font-size: 18px; }
   #sheet { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-width: 100%; height: 84%; border-radius: 22px 22px 0 0; }
 }
+
+/* 凡例は小さくまとめ、道案内の間は出さない（その地点の色は下の面に出る） */
+#legend { column-gap: 9px; padding: 5px 10px; font-size: 11px; line-height: 1.55; }
+#legend b { width: auto; }
+#app.walking #legend { display: none; }
+#dock .band b.txt { font-size: 21px; }

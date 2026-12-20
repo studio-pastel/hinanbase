@@ -54,14 +54,8 @@ export interface AppData {
   water: WaterPoly[]
   /** 想定浸水深グリッド(cm)。65535 は「データなし」 */
   depth: { flood: Uint16Array; surge: Uint16Array }
-  /** 航空写真。範囲を分割した画像と、それぞれの位置(m) */
-  photo: Photo
   /** 町丁目の名前と代表点(m)。住所の入力に使う */
   towns: Town[]
-  /** 外壁写真つきの建物（PLATEAU LOD2）。同梱されていないときは null */
-  lod2: Lod2 | null
-  /** 道路の区分・路面の標示・信号や柵・木（PLATEAU LOD3）。750m 四方ごと。同梱されていないときは null */
-  street: { source: string; tiles: { file: string; x0: number; x1: number; y0: number; y1: number }[] } | null
   /** 名前のある交差点（信号機の名前）。[x, y, 名前] */
   signals: [number, number, string][]
   /** 地図に重ねる名前（駅・橋・川）。[x, y, 名前] */
@@ -82,12 +76,6 @@ export interface ExteriorPhoto {
   title: string
 }
 
-export interface Lod2 {
-  source: string
-  tiles: { file: string; x0: number; x1: number; y0: number; y1: number }[]
-  /** buildings.json の建物ごとに、LOD2 が入っているタイルの番号。無ければ -1 */
-  cover: number[]
-}
 
 export interface Photo {
   source: string

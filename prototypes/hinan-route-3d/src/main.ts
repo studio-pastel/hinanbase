@@ -4,11 +4,10 @@ import { buildGraph, formatMinutes, plan, pointAt, SPEEDS, toPolyline } from './
 import type { Candidate, Graph, Plan, Polyline, Route, RouteKind } from './graph'
 import { HOUSING_LABEL, MEMBER_LABEL, PHASES, SOURCES, stepsFor } from './guide'
 import type { Housing, Member } from './guide'
-import { DEPTH_BANDS, RANK_COLORS, Scene3D } from './scene'
+import { DEPTH_BANDS, RANK_COLORS, Map2D } from './map2d'
 import { formatSpan, limitHours, Timeline } from './timeline'
 import { FIGURES, figureWords, figuresSvg } from './figures'
 import type { TimelineData } from './timeline'
-import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
 import type { AppData, Mode, Town } from './types'
 import { buildNav, nextStep, stepText, streetName } from './nav'
@@ -36,7 +35,7 @@ const ICON = {
 }
 const STEP_ICON: Record<string, string> = { start: ICON.straight, straight: ICON.straight, street: ICON.straight, left: ICON.left, right: ICON.right, arrive: ICON.arrive }
 
-/** 下の操作バーと字幕に隠れる高さを、3Dの画面の中心合わせに伝える */
+/** 下の操作バーと字幕に隠れる高さを、地図の中心合わせに伝える */
 function inset() {
   // 広い画面では下の面は左に寄るので、地図の見える範囲は狭めない
   scene.setBottomInset(window.innerWidth > 720 ? 0 : $('bottom').offsetHeight)
@@ -73,7 +72,7 @@ const save = () => localStorage.setItem(KEY, JSON.stringify(settings))
 
 let data: AppData
 let graph: Graph
-let scene: Scene3D
+let scene: Map2D
 let current: Plan | null = null
 let selected = 0
 let kind: RouteKind = 'shortest'
@@ -90,7 +89,6 @@ const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 3, w
 // 浸水の時間変化（浸水ナビ）。minute は「破堤からの経過時間」、depart は歩きはじめた時刻
 /** 浸水の時間変化は、破堤からこの時間までを扱う */
 const TL_HOURS = 24
-let compassAz = 999
 let timeline: Timeline | null = null
 const tl = { on: false, scn: 0, minute: 720, depart: 720, playing: false, acc: 0, shown: -2 }
 
@@ -184,7 +182,7 @@ function recompute() {
     if (selected >= (current?.candidates.length ?? 0)) selected = 0
   }
   scene.setMode(settings.mode)
-  scene.setTint(settings.tint)
+  scene.setTint(true)
   applyTimeline()
   draw(!pinning)
   renderAll()
@@ -221,7 +219,7 @@ function draw(frame = true) {
   if (r && frame) scene.frame(r.legs.flatMap((l) => l.pts))
 }
 
-/** 3Dの画面に重ねる、通りと交差点の名前 */
+/** 地図に重ねる、通りと交差点の名前 */
 function signsFor(r: Route, line: Polyline, nv: Nav): { x: number; y: number; text: string; kind: 'signal' | 'street' | 'turn' }[] {
   const out: { x: number; y: number; text: string; kind: 'signal' | 'street' | 'turn' }[] = []
   // 曲がる地点
@@ -272,7 +270,6 @@ function renderPlace() {
   el.innerHTML = `${ICON.pin}<span>${esc(settings.homeName ?? '選んだ地点')}</span><em>変更</em>`
 }
 
-const CAMS: [CameraMode, string][] = [['bird', '俯瞰'], ['follow', '背後']]
 const RATES = [1, 3, 10, 30]
 
 /** 下の操作バー。止まっているときは災害の種類と「歩いてみる」、歩いているときは再生の操作だけ */
@@ -297,29 +294,20 @@ function renderDock() {
       <div class="hud3">
         <div><b id="hud-remain"></b><span>あと</span></div>
         <div><b id="hud-eta"></b><span>到着まで</span></div>
-        <button class="icon stop" id="dk-stop" type="button" aria-label="歩くのをやめる">${ICON.close}</button>
+        <button class="icon stop" id="dk-stop" type="button" aria-label="道案内をやめる">${ICON.close}</button>
       </div>
-      ${water ? `<button class="band" id="hud-band" type="button" aria-expanded="${sim.figOpen}" aria-label="浸水の深さを、大人・こども・ベビーカー・車椅子と見比べる"><b id="hud-depth"></b><span id="hud-words"></span><em>${sim.figOpen ? '図を閉じる' : '図で見る'}</em></button>
-      <div class="fig" id="hud-fig" ${sim.figOpen ? '' : 'hidden'}></div>` : ''}
+      ${water ? `<div class="here">
+        <div class="fig" id="hud-fig"></div>
+        <div class="band" id="hud-band"><small>この地点の水位（想定）</small><b id="hud-depth"></b><span id="hud-words"></span></div>
+      </div>
+      <div class="strip"><p>経路に沿った水位（想定）${tlActive() ? '<em>帯は最大の想定</em>' : ''}</p>${profileSvg(r, true)}</div>` : ''}
       <div class="tline">
         <button class="icon primary" id="dk-play" type="button" aria-label="${sim.playing ? '一時停止' : '再生'}">${sim.playing ? ICON.pause : ICON.play}</button>
         <div class="track"><div class="ticks">${ticks}</div><input type="range" id="scrub" min="0" max="1000" value="${Math.round((sim.dist / total) * 1000)}" aria-label="経路上の位置" /></div>
-        <button class="chipbtn" id="dk-cam" type="button" aria-label="視点を切り替える">${CAMS.find(([k]) => k === scene.cameraMode)?.[1] ?? '俯瞰'}</button>
         <button class="chipbtn" id="dk-rate" type="button" aria-label="再生の速さを切り替える">${sim.rate}倍</button>
       </div>
       <p class="tlnote" id="hud-tl" hidden></p>`
     hud = {}
-    const band = document.getElementById('hud-band')
-    if (band) band.onclick = () => {
-      sim.figOpen = !sim.figOpen
-      renderDock()
-    }
-    $('dk-cam').onclick = () => {
-      const i = CAMS.findIndex(([k]) => k === scene.cameraMode)
-      const nx = CAMS[(i + 1) % CAMS.length]
-      scene.setCameraMode(nx[0])
-      $('dk-cam').textContent = nx[1]
-    }
     $('dk-rate').onclick = () => {
       sim.rate = RATES[(RATES.indexOf(sim.rate) + 1) % RATES.length]
       $('dk-rate').textContent = `${sim.rate}倍`
@@ -346,8 +334,6 @@ function renderDock() {
     }
     return inset()
   }
-  const water = (settings.mode === 'flood' || settings.mode === 'surge') && !tlActive()
-  const wet = sim.water > 0 || sim.waterAnim
   el.className = ''
   const c = current?.candidates[selected]
   let dest = ''
@@ -383,9 +369,9 @@ function renderDock() {
     <div class="seg modes" role="group" aria-label="災害の種類">${(Object.keys(MODE_LABEL) as Mode[])
       .map((k) => `<button data-mode="${k}" aria-pressed="${settings.mode === k}" type="button">${MODE_LABEL[k]}</button>`).join('')}</div>
     ${dest}
+    ${r && (settings.mode === 'flood' || settings.mode === 'surge') ? `<div class="strip"><p>経路に沿った水位（想定）${tlActive() ? '<em>色分けは最大の想定。地図は時間ごとの想定を表示中</em>' : ''}</p>${profileSvg(r, false)}<small>${profileWords(r)}</small></div>` : ''}
     <div class="row">
-      <button class="btn primary" id="dk-go" type="button" ${r ? '' : 'disabled'}>${ICON.play}<span>歩いてみる</span></button>
-      ${water ? `<button class="btn" id="dk-water" type="button" aria-pressed="${wet}">${ICON.drop}<span>水位</span></button>` : ''}
+      <button class="btn primary" id="dk-go" type="button" ${r ? '' : 'disabled'}>${ICON.play}<span>道案内をはじめる</span></button>
       <button class="btn" id="dk-more" type="button">${ICON.more}<span>くわしく</span></button>
     </div>`
   const ph = document.getElementById('dk-photo')
@@ -415,18 +401,6 @@ function renderDock() {
     startSim()
   }
   $('dk-more').onclick = () => showTab('route')
-  const w = document.getElementById('dk-water')
-  if (w) w.onclick = () => {
-    if (wet) {
-      sim.waterAnim = false
-      setWater(0)
-    } else {
-      sim.water = 0
-      sim.waterAnim = true
-      caption(`${MODE_LABEL[settings.mode]}で想定されている深さまで、水を重ねます`, '水位の上がり方は見せ方で、予測ではありません。実際には、浸水が始まる前に避難を終えることが前提です。', 9)
-    }
-    renderDock()
-  }
   inset()
 }
 
@@ -563,7 +537,7 @@ function locate(then?: () => void) {
   )
 }
 
-// ---------------------------------------------------------------- 3Dで歩く
+// ---------------------------------------------------------------- 道案内
 function startSim() {
   const r = activeRoute()
   if (!r) return
@@ -601,29 +575,40 @@ function stopSim() {
   $('app').classList.remove('underwater')
 }
 
-function profileSvg(r: Route): string {
-  // 経路に沿った想定浸水深の断面。値のない区間は灰色の帯で示す
-  const W = 320, H = 70
-  let x = 0
-  const max = Math.max(3, r.summary.depthMax ?? 0)
+/** 経路に沿った想定浸水深の帯。左が自宅、右が避難場所。値のない区間は灰色 */
+function profileSvg(r: Route, withPos: boolean): string {
+  const W = 320, H = 56, B = 6
+  const max = Math.max(1, r.summary.depthMax ?? 0)
+  const yOf = (d: number) => H - B - (d / max) * (H - B - 6)
   const parts: string[] = []
+  let x = 0
   for (const leg of r.legs) {
     const w = (leg.len / r.length) * W
     const d = leg.edge ? (settings.mode === 'flood' ? leg.edge[7] : leg.edge[8]) : null
-    if (d === null) parts.push(`<rect x="${x.toFixed(1)}" y="${H - 4}" width="${Math.max(w, 0.5).toFixed(1)}" height="4" fill="#c9c9c9"/>`)
+    if (d === null) parts.push(`<rect x="${x.toFixed(1)}" y="${H - B}" width="${(w + 0.3).toFixed(1)}" height="${B}" fill="#c9c9c9"/>`)
     else {
-      const h = (d / max) * (H - 8)
-      parts.push(`<rect x="${x.toFixed(1)}" y="${(H - h).toFixed(1)}" width="${Math.max(w, 0.5).toFixed(1)}" height="${h.toFixed(1)}" fill="${d >= 3 ? '#d32f2f' : d >= 0.5 ? '#ef6c00' : '#6aa8db'}"/>`)
+      const c = d < 0.01 ? '#e2e8f0' : (DEPTH_BANDS.find((b) => d < b.max) ?? DEPTH_BANDS[DEPTH_BANDS.length - 1]).color
+      parts.push(`<rect x="${x.toFixed(1)}" y="${yOf(d).toFixed(1)}" width="${(w + 0.3).toFixed(1)}" height="${(H - yOf(d)).toFixed(1)}" fill="${c}"/>`)
     }
     x += w
   }
-  const yPerson = H - (1.7 / max) * (H - 8)
-  return `<svg viewBox="0 0 ${W} ${H}" class="profile" role="img" aria-label="経路に沿った想定浸水深">
-    ${parts.join('')}
-    <line x1="0" x2="${W}" y1="${yPerson}" y2="${yPerson}" stroke="#333" stroke-dasharray="3 3" stroke-width="0.7"/>
-    <text x="2" y="${yPerson - 2}" font-size="8" fill="#333">大人の身長 1.7m</text>
-    <line id="profile-pos" x1="0" x2="0" y1="0" y2="${H}" stroke="#12355b" stroke-width="1.5"/>
+  const total = toPolyline(r).total
+  const turns = nav ? nav.steps.filter((s) => s.kind === 'left' || s.kind === 'right').map((s) => `<rect x="${((s.at / total) * W - 0.8).toFixed(1)}" y="${H - B}" width="1.6" height="${B}" fill="#ea580c"/>`).join('') : ''
+  const y05 = yOf(0.5)
+  return `<svg viewBox="0 0 ${W} ${H}" class="profile" preserveAspectRatio="none" role="img" aria-label="経路に沿った想定浸水深">
+    ${parts.join('')}${turns}
+    <line x1="0" x2="${W}" y1="${y05}" y2="${y05}" stroke="#475569" stroke-dasharray="3 3" stroke-width="0.7"/>
+    <text x="${W - 2}" y="${y05 - 2.5}" font-size="8" fill="#475569" text-anchor="end">0.5m</text>
+    ${withPos ? `<line id="profile-pos" x1="0" x2="0" y1="0" y2="${H}" stroke="#0f172a" stroke-width="2"/>` : ''}
   </svg>`
+}
+
+function profileWords(r: Route): string {
+  const d = r.summary.depthMax
+  if (d === null) return 'この経路には、想定浸水深のデータがありません。'
+  if (d < 0.01) return 'この経路に、浸水の想定はありません。'
+  const w = figureWords(d)
+  return `いちばん深い地点で ${d.toFixed(1)}m（大人：${esc(w.adult)}／こども：${esc(w.child)}）。左が自宅、右が避難場所。橙の印は曲がる地点。`
 }
 
 /** 「くわしく」の中の、浸水のページ */
@@ -636,7 +621,6 @@ function renderSim() {
   }
   const water = settings.mode === 'flood' || settings.mode === 'surge'
   el.innerHTML = `
-    ${water ? `<div class="row"><label class="check"><input type="checkbox" id="tint" ${settings.tint ? 'checked' : ''}/> 建物を想定浸水深で色分けする</label></div>` : ''}
     ${timeline && settings.mode === 'flood' ? `
     <h3>堤防が切れたあとの時間の経過（浸水ナビ）</h3>
     <label class="check"><input type="checkbox" id="tl-on" ${tl.on ? 'checked' : ''}/> 時間ごとの浸水のひろがりを表示する</label>
@@ -652,18 +636,10 @@ function renderSim() {
     </div>
     <p class="note">スライダーの時刻に家を出たとして歩きます。${esc(timeline.data.scenarios[tl.scn].location)} 地点の堤防が切れた、という1つの想定（${esc(timeline.data.scenarios[tl.scn].scale)}）で、実際にどこが、いつ切れるかは分かりません。データにあるのは深さの区分だけなので、<b>水面は各区分の下限の高さ</b>に描いています（0.5〜3m なら 0.5m）。時刻は10分〜3時間おきで、その間の変化は分かりません。破堤から${TL_HOURS}時間までを扱い、それより後は表示していません。</p>` : ''}` : ''}
     ${water && !tlActive() ? `
-    <h3>想定されている浸水の深さを重ねる</h3>
-    <div class="row">
-      <input type="range" id="water" min="0" max="100" value="${Math.round(sim.water * 100)}" aria-label="水位（想定最大に対する割合）" />
-      <output id="water-out">${Math.round(sim.water * 100)}%</output>
-    </div>
-    <div class="row">
-      <button class="btn" id="water-anim">水位を上げてみる</button>
-      <button class="btn" id="water-off">水を消す</button>
-    </div>
-    <p class="note">100%が、${settings.mode === 'flood' ? '想定最大規模の洪水' : '東京都の高潮浸水想定'}での浸水の深さです。水が増えていく速さは公開データに含まれていないため、<b>水位の上がり方は見せ方であって、予測ではありません。</b>実際には、浸水が始まる前に避難を終えることが前提です。</p>
-    ${profileSvg(r)}
-    <p class="hint">経路に沿った想定浸水深（左が自宅、右が避難場所。灰色はデータのない区間）</p>
+    <h3>経路に沿った想定浸水深</h3>
+    <p class="note">地図の色と下の帯は、${settings.mode === 'flood' ? '想定最大規模の洪水' : '東京都の高潮浸水想定'}での浸水の深さです。水が増えていく速さは、このデータには含まれていません。実際には、浸水が始まる前に避難を終えることが前提です。</p>
+    ${profileSvg(r, false)}
+    <p class="hint">左が自宅、右が避難場所。灰色はデータのない区間、橙の印は曲がる地点、点線は0.5m。</p>
     <h3>だれにとって、どのくらいの深さか</h3>
     ${r.summary.depthMax === null ? '<p class="note">この経路には想定浸水深のデータがないため、図を出せません。</p>' : `
     <div class="figbox">${figuresSvg(r.summary.depthMax)}</div>
@@ -675,13 +651,6 @@ function renderSim() {
       <li>図の寸法：大人 ${FIGURES.adult}m、こども ${FIGURES.child}m（6歳の全国平均身長、学校保健統計調査 令和6年度）。ベビーカーの座面（${FIGURES.strollerSeat}m）と車椅子の座面（${FIGURES.wheelchairSeat}m）は製品によって違い、基準値ではなく絵のための目安です。</li>
     </ul>` : water ? '' : `
     <p class="note">${settings.mode === 'quake' ? '地震のあとは、建物や塀の倒壊、火災、液状化などで道がふさがることがあります。この表示は平常時の街の形で、被害のようすは再現していません。' : '大規模な火事では、風向きと延焼の方向で安全な経路が変わります。この表示は平常時の街の形です。'}</p>`}`
-  const tint = document.getElementById('tint') as HTMLInputElement | null
-  if (tint) tint.onchange = () => {
-    settings.tint = tint.checked
-    save()
-    scene.setTint(settings.tint)
-    renderLegend()
-  }
   const tlOn = document.getElementById('tl-on') as HTMLInputElement | null
   if (tlOn) tlOn.onchange = () => {
     tl.on = tlOn.checked
@@ -715,21 +684,6 @@ function renderSim() {
       if (!a) return toast(`この想定では、破堤から${TL_HOURS}時間までに自宅の地点へ浸水は届きません`)
       tl.playing = false
       setTlMinute(a.by)
-    }
-  }
-  if (water && !tlActive()) {
-    const w = $<HTMLInputElement>('water')
-    w.oninput = () => {
-      sim.waterAnim = false
-      setWater(Number(w.value) / 100)
-    }
-    $('water-anim').onclick = () => {
-      sim.water = 0
-      sim.waterAnim = true
-    }
-    $('water-off').onclick = () => {
-      sim.waterAnim = false
-      setWater(0)
     }
   }
 }
@@ -788,7 +742,6 @@ function updateHud(dt: number) {
     const now = tlNow()
     const rank = timeline!.rankAt(tl.scn, timeline!.frameAt(tl.scn, now), p.x, p.y)
     const floor = timeline!.data.rankFloor[rank]
-    scene.setGauge(floor, rank === 0 ? '' : `浸水 ${timeline!.data.rankLabels[rank]}`)
     dNum = rank === 0 ? '浸水なし' : timeline!.data.rankLabels[rank]
     dWords = rank === 0 ? 'この時刻、この地点にはまだ水が届いていません' : `区分の下限 ${floor}m で比べると、大人：${figureWords(floor).adult}／こども：${figureWords(floor).child}`
     dColor = rank === 0 ? '#e2e8f0' : RANK_COLORS[rank]
@@ -796,16 +749,11 @@ function updateHud(dt: number) {
     tlNote = `破堤から ${formatSpan(now)}（${timeline!.data.scenarios[tl.scn].location} の堤防が切れた想定）`
   } else if (settings.mode === 'flood' || settings.mode === 'surge') {
     const d = depthAt(data, settings.mode, p.x, p.y)
-    scene.setGauge(d, d === null ? '' : `想定 ${d.toFixed(1)}m`)
     dNum = d === null ? 'データなし' : `${d.toFixed(1)}m`
     dWords = d === null ? 'この地点には想定浸水深のデータがありません' : d < 0.01 ? 'この地点に浸水の想定はありません' : `大人：${figureWords(d).adult}／こども：${figureWords(d).child}`
     dColor = d === null ? '#cbd5e1' : d < 0.01 ? '#e2e8f0' : (DEPTH_BANDS.find((x) => d < x.max) ?? DEPTH_BANDS[DEPTH_BANDS.length - 1]).color
     dFig = d !== null && d >= 0.01 ? d : null
-  } else scene.setGauge(null)
-  const dHere = depthAt(data, settings.mode, p.x, p.y)
-  const under = !tlActive() && scene.cameraMode === 'follow' && dHere !== null && dHere * sim.water > scene.eyeHeight
-  $('app').classList.toggle('underwater', under)
-  if (under) tags.unshift('<em class="warn">視点が水面より下です</em>')
+  }
   const remain = Math.max(0, simEnd(r, line.total) - sim.dist)
   let next = ''
   if (nav) {
@@ -833,10 +781,13 @@ function updateHud(dt: number) {
   const etaMin = Math.ceil(remain / speed().mps / 60)
   set('hud-remain', 'remain', remain < 3 ? '到着' : m(Math.round(remain / 5) * 5), (e) => (e.textContent = hud.remain))
   set('hud-eta', 'eta', remain < 3 ? '0分' : `約${etaMin}分`, (e) => (e.textContent = hud.eta))
-  set('hud-depth', 'dnum', dNum, (e) => (e.textContent = dNum))
+  set('hud-depth', 'dnum', dNum, (e) => {
+    e.textContent = dNum
+    e.classList.toggle('txt', !/\dm$/.test(dNum))
+  })
   set('hud-words', 'dwords', dWords, (e) => (e.textContent = dWords))
   set('hud-band', 'dcolor', dColor, (e) => e.style.setProperty('--band', dColor))
-  set('hud-fig', 'dfig', String(dFig), (e) => (e.innerHTML = dFig === null ? '<p>この地点では、比べる深さがありません。</p>' : figuresSvg(dFig)))
+  set('hud-fig', 'dfig', String(dFig), (e) => (e.innerHTML = figuresSvg(dFig)))
   set('hud-tl', 'tl', tlNote, (e) => {
     e.textContent = tlNote
     e.hidden = !tlNote
@@ -900,17 +851,13 @@ function renderAbout() {
   const nWidth = data.roads.edges.filter((e) => e[6] !== null).length
   $('tab-about').innerHTML = `
     <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
-    <p class="lead">対象は<b>${meta.area}</b>です。3Dの街のデータがそろっている自治体に限って作っています。</p>
+    <p class="lead">対象は<b>${meta.area}</b>です。建物ごとの想定浸水深（PLATEAU）がそろっている自治体に限って作っています。</p>
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
-      ${data.lod2 ? `<li><b>外壁写真つきの建物</b><br/>${esc(data.lod2.source)}（国土交通省、CC BY 4.0）<small>外壁と屋根の写真は航空写真から作られたもので、路上の目線ではぼやけて見えます。近くの建物だけ読み込み、遠くは箱の形で表示します。</small></li>` : ''}
-      ${data.street ? `<li><b>道路・路面の標示・信号や柵・木</b><br/>${esc(data.street.source)}（国土交通省、CC BY 4.0）<small>車道・歩道の区分は中央区の全域にあります。横断歩道などの標示、信号、柵、木は、測量された一部の通りにしかありません。無い通りに実際に無いという意味ではありません。高低差は表示していないので、道路は平らに置いています。都市高速道路は表示していません。</small></li>` : ''}
       ${Object.keys(data.exterior).length ? `<li><b>避難場所の外観写真（${Object.keys(data.exterior).length}施設）</b><br/>Wikimedia Commons の写真を縮小して掲載<small>${Object.entries(data.exterior).map(([i, e]) => `${esc(data.shelters[Number(i)].name)}：<a href="${esc(e.page)}" target="_blank" rel="noopener">${esc(e.author)}</a>（${esc(e.license)}）`).join('／')}</small><small>外観写真のない施設は、航空写真だけを表示します。</small></li>` : ''}
-      <li><b>避難場所の航空写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
+      <li><b>避難場所の航空写真</b><br/>国土地理院 シームレス空中写真（地理院タイル）（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
       <li><b>交差点の名前</b><br/>Overture Maps（OpenStreetMap 由来）の信号機の名前（ODbL 1.0）<small>名前の付いた信号機がある交差点だけです。</small></li>
       <li><b>駅・橋・川の名前</b><br/>Overture Maps（OpenStreetMap 由来、ODbL 1.0）<small>名前の付いているものだけです。位置は駅の出入口や橋の端ではなく、おおよその中心です。</small></li>
-      <li><b>歩く人のモデルと歩行の動き</b><br/>Microsoft Rocketbox Avatar Library（Microsoft、MIT License）</li>
-      <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
       <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li>
       <li><b>番（街区）ごとの位置</b><br/>Overture Maps の住所データ（OpenAddresses 収録の東京都のデータ、CC BY 4.0）<small>番までの位置で、号（建物ごと）の位置はありません。自宅の建物は地図で選んでください。</small></li></ul>
     <h3>このアプリで分かること・分からないこと</h3>
@@ -918,12 +865,11 @@ function renderAbout() {
       <li>建物 ${data.buildings.length.toLocaleString()}棟のうち、洪水の想定浸水深の値があるのは ${nFlood.toLocaleString()}棟、高潮は ${nSurge.toLocaleString()}棟です。値のない建物は灰色で示し、0mとは扱いません（区域の外なのか、調べられていないのかを、このデータでは区別できません）。</li>
       <li>洪水の想定は次の流域のものです：${meta.rivers.map(esc).join('、')}。内水氾濫と津波の想定は入っていません。</li>
       <li>道路と地面の浸水深は、${meta.grid.reach}m以内にある建物の値の平均から求めています。道路そのものを測った値ではありません。</li>
-      <li>道路 ${data.roads.edges.length.toLocaleString()}区間のうち、幅員の値があるのは ${nWidth}区間だけです。3D表示の道の太さは種別ごとの見た目で、実際の幅ではありません。</li>
+      <li>道路 ${data.roads.edges.length.toLocaleString()}区間のうち、幅員の値があるのは ${nWidth}区間だけです。地図の道の太さは種別ごとの見た目で、実際の幅ではありません。</li>
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
       <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。破堤から${TL_HOURS}時間までを扱い、それより後に水が届く地点は「${TL_HOURS}時間までには届かない」と表示します。</li>
-      <li>地面の高低差は表示していません。</li>
-      <li>近くの建物は PLATEAU の外壁写真つきモデル（LOD2）です。遠くの建物と、LOD2 の無い建物は箱の形で、その外壁の色と窓は見た目のための模様です。</li>
-      <li>建物の壁の白い線と濡れた色は、その場所の水面の高さです。歩く人の横の標尺は0.5mごとの赤白で、青い印がその地点の想定の深さです。</li>
+      <li>地面の高低差は扱っていません。坂や段差は、地図にも徒歩の時間にも入っていません。</li>
+      <li>地図の建物の形は PLATEAU の建物の外形です。地図の色は、道路と地面の想定浸水深（上の求め方）を12mの升目で塗ったものです。</li>
     </ul>
     <h3>歩く速さ</h3>
     <p>毎秒1.0m と 毎秒0.5m は、消防庁「津波避難対策推進マニュアル検討会報告書」が避難の計画づくりで示している目安です。分速80m は不動産の表示で使われる平常時の徒歩の基準です。</p>
@@ -938,7 +884,7 @@ function renderLegend() {
     el.innerHTML = `<b>${esc(sc.location)} の堤防が切れた場合（浸水ナビ）</b>${timeline!.data.rankLabels.slice(1).map((l, i) => `<span><i style="background:${RANK_COLORS[i + 1]}"></i>${l}</span>`).join('')}`
     return
   }
-  const water = (settings.mode === 'flood' || settings.mode === 'surge') && settings.tint
+  const water = (settings.mode === 'flood' || settings.mode === 'surge')
   el.hidden = !water
   if (water) el.innerHTML = `<b>${MODE_LABEL[settings.mode]}の想定浸水深</b>${DEPTH_BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}<span><i style="background:#c9c9c9"></i>データなし</span>`
 }
@@ -1078,7 +1024,7 @@ function openOnboard(step: 1 | 2) {
     el.innerHTML = `<div class="sheet">
       <p class="stepno">3 / 3</p>
       <h1>何を見ますか</h1>
-      <p class="hint">選ぶと、すぐに3Dの映像が始まります。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
+      <p class="hint">選ぶと、地図の上で案内が始まります。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
       <div class="choices">${STORIES.map((s) => `<button data-story="${s.id}"><b>${s.title}</b><span>${s.text}</span></button>`).join('')}</div>
       <div class="row">
         <button class="btn" id="ob-back">場所を選び直す</button>
@@ -1111,7 +1057,6 @@ function cancelStory() {
   tl.on = false
   applyTimeline()
   caption('')
-  scene.setGauge(null)
   scene.showHome(true)
   stopSim()
   draw()
@@ -1138,7 +1083,7 @@ function renderCap() {
   el.innerHTML = `
     <p class="cap">${esc(story.cap)}</p>
     ${story.sub ? `<p class="sub">${esc(story.sub)}</p>` : ''}
-    ${end ? '<div class="row"><button class="btn" id="cap-again" type="button">もう一度歩く</button><button class="btn" id="cap-close" type="button">閉じる</button></div>' : ''}`
+    ${end ? '<div class="row"><button class="btn" id="cap-again" type="button">もう一度たどる</button><button class="btn" id="cap-close" type="button">閉じる</button></div>' : ''}`
   if (end) {
     $('cap-again').onclick = () => {
       story.phase = 'walk'
@@ -1198,32 +1143,14 @@ async function runStory(kind: StoryKind) {
     await pause(0.8)
 
     if (kind === 'surge') {
-      caption('高潮で想定されている深さまで、水を重ねます', '東京都の高潮浸水想定です。水位の上がり方は見せ方で、予測ではありません。')
-      sim.water = 0
-      sim.waterAnim = true
-      await pause(8.6)
+      caption('高潮で想定されている浸水の深さを、地図に色で示しています', '東京都の高潮浸水想定です。色が濃いほど深い想定です。')
+      await pause(4.5)
       const d = depthAt(data, 'surge', home.x, home.y)
       caption(
         d === null ? 'ご自宅の地点には、想定浸水深のデータがありません' : `ご自宅の地点の想定浸水深は ${d.toFixed(1)}m（${depthWords(d)}）`,
-        d === null ? '区域の外なのか、調べられていないのかは、このデータでは区別できません。' : '家の前の道に、身長1.7mの人と標尺（赤白0.5mごと）を立てます。青い印がその地点の想定の深さです。',
+        d === null ? '区域の外なのか、調べられていないのかは、このデータでは区別できません。' : '道案内の画面では、その地点の深さを、大人・こども・ベビーカー・車椅子の図で見比べられます。',
       )
-      // 家の前の道に人と標尺を立てて、深さを見比べられるようにする
-      const r0 = activeRoute()
-      if (r0 && d !== null) {
-        const leg = r0.legs.find((l) => l.edge)
-        const [px, py] = leg ? leg.pts[0] : [home.x, home.y]
-        const [qx, qy] = leg ? leg.pts[1] : [home.x, home.y + 1]
-        scene.showHome(false)
-        const dp = depthAt(data, 'surge', px, py) ?? d
-        scene.setGauge(dp, `想定 ${dp.toFixed(1)}m`)
-        scene.placeAvatar(px, py, Math.atan2(qx - px, qy - py), false, 0)
-        await scene.flyTo(scene.clearView(px, py, 14, Math.max(4.5, d + 2.5)), scene.camera.position.clone().set(px, Math.max(1.4, d * 0.6), -py), 3)
-        ok()
-        await pause(5)
-        scene.hideAvatar()
-        scene.setGauge(null)
-        scene.showHome(true)
-      } else await pause(4.5)
+      await pause(5)
     } else if (kind === 'flood') {
       if (!timeline) {
         caption('浸水の時間変化のデータを読み込めませんでした')
@@ -1277,18 +1204,18 @@ async function runStory(kind: StoryKind) {
     }
     caption(
       `最寄りの避難場所は ${r.shelter.name}。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}`,
-      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : kind === 'surge' ? '想定の深さの水を重ねたまま、道のりをたどります。' : '水が来る前に歩く想定で、道のりをたどります。',
+      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : kind === 'surge' ? '地図の色は想定の深さです。道のりをたどります。' : '水が来る前に歩く想定で、道のりをたどります。',
     )
     await scene.flyToPoints(r.legs.flatMap((l) => l.pts), 2.8)
     ok()
     await pause(3)
     sim.waterAnim = false
-    setWater(kind === 'surge' ? 1 : 0)
+    setWater(0)
     if (tlActive()) setTlMinute(timeline!.data.scenarios[tl.scn].minutes[0])
     sim.rate = 3
     story.phase = 'walk'
     startSim()
-    caption(`${r.shelter.name} へ歩いています`, kind === 'surge' ? '赤白の標尺は0.5mごと。青い印が、その地点の想定の深さです。実際には、水が来る前に避難を終えることが前提です。' : '左上に、次に曲がる交差点と通りの名前を表示します。', 8)
+    caption(`${r.shelter.name} へ歩いています`, kind === 'surge' ? '下の図が、いまいる地点の想定の深さです。実際には、水が来る前に避難を終えることが前提です。' : '上に、次に曲がる交差点と通りの名前を表示します。', 8)
   } catch (e) {
     if (e !== CANCEL) throw e
   }
@@ -1303,8 +1230,9 @@ const COACH: { sel: string; title: string; text: string }[] = [
   { sel: '#place', title: '選んだ場所', text: 'ここを押すと、いつでも場所を選び直せます。' },
   { sel: '#dock .dest', title: '最寄りの避難場所', text: '写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定です。矢印でほかの候補に切り替えられます。' },
   { sel: '#dock .modes', title: '災害の種類', text: '洪水・高潮・地震・大規模な火事で、対応する避難場所と経路が変わります。' },
-  { sel: '#dk-go', title: '歩いてみる', text: '街の中を歩く映像で、道のりを確かめます。曲がる地点と、その場所の浸水の深さが出ます。' },
-  { sel: '#tools', title: '方位と使い方', text: '方位の印で北が上に戻ります。「？」で、使い方と注意をいつでも読めます。' },
+  { sel: '#dock .strip', title: '経路に沿った水位', text: '自宅から避難場所までの、想定の浸水の深さです。色は地図と同じで、点線が0.5mです。' },
+  { sel: '#dk-go', title: '道案内をはじめる', text: '地図の上で道のりをたどります。次に曲がる地点と、その場所の水位を、大人・こども・ベビーカー・車椅子の図で示します。' },
+  { sel: '#tools', title: '全体表示と使い方', text: '上の印で、経路の全体が見える位置に戻ります。「？」で、使い方と注意をいつでも読めます。' },
 ]
 
 function coach(i = 0) {
@@ -1347,12 +1275,13 @@ function openTutorial() {
     <ol class="howto">
       <li><b>場所を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
       <li><b>下の面</b><span>最寄りの指定緊急避難場所です。写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定が出ます。矢印でほかの候補に切り替えられます。</span></li>
-      <li><b>歩いてみる</b><span>「歩いてみる」で、街の中を歩く映像が始まります。上に、次に曲がる交差点と通りの名前が出ます。下の線の目盛りは曲がる地点で、色つきの帯がその場所の浸水の深さです。視点は、斜め上から追う「俯瞰」と、歩く人のすぐ後ろから見る「背後」。</span></li>
-      <li><b>災害の種類と水位</b><span>下の面で「高潮・洪水・地震・大規模な火事」を切り替えます。「水位」で、想定されている深さまで水を重ねます。</span></li>
-      <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。</span></li>
+      <li><b>経路に沿った水位</b><span>洪水・高潮では、自宅から避難場所までの想定の浸水の深さを帯で示します。色は地図と同じで、点線が0.5m、橙の印が曲がる地点です。</span></li>
+      <li><b>道案内をはじめる</b><span>地図の上で道のりをたどります。上に、次に曲がる交差点と通りの名前。下に、いまいる地点の想定の水位を、大人・こども・ベビーカー・車椅子の図で示します。つまみを動かすと、好きな地点に移れます。</span></li>
+      <li><b>災害の種類</b><span>下の面で「洪水・高潮・地震・大規模な火事」を切り替えます。対応する避難場所と経路が変わります。</span></li>
+      <li><b>地図を動かす</b><span>スマートフォン：1本指で移動、2本指で拡大。パソコン：ドラッグで移動、ホイールで拡大。地図はいつも北が上です。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
     </ol>
-    <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右上の方位の印を押すと、北が上に戻ります。</p>
+    <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右上の印を押すと、経路の全体が見える位置に戻ります。</p>
     <button class="btn primary" id="tut-close" type="button">閉じる</button>
   </div>`
   $('tut-close').onclick = () => {
@@ -1379,7 +1308,7 @@ async function main() {
     timeline = null
   }
   const canvas = $<HTMLCanvasElement>('canvas')
-  scene = new Scene3D(canvas, data, $('labels'))
+  scene = new Map2D(canvas, data)
   $('loading').remove()
   allSignals = data.signals.map(([x, y, name]) => ({ x, y, name }))
   scene.setPlaces([
@@ -1409,7 +1338,12 @@ async function main() {
   renderAbout()
   recompute()
   $('help').onclick = openTutorial
-  $('compass').onclick = () => scene.faceNorth()
+  $('compass').onclick = () => {
+    if (sim.line) return scene.setCameraMode('bird')
+    const r = activeRoute()
+    if (r) scene.flyToPoints(r.legs.flatMap((l) => l.pts), 0.6)
+    else if (settings.home) scene.flyToPoint(settings.home.x, settings.home.y, 600, 0.6)
+  }
   openOnboard(settings.home ? 2 : 1)
 
   let last = performance.now()
@@ -1432,11 +1366,6 @@ async function main() {
           if (b) b.textContent = '時間を進める'
         } else setTlMinute(mins[i + 1])
       }
-    }
-    const az = Math.round((scene.azimuth * 180) / Math.PI)
-    if (az !== compassAz) {
-      compassAz = az
-      ;($('compass').firstElementChild as HTMLElement).style.transform = `rotate(${az}deg)`
     }
     if (sim.line) {
       if (sim.playing) {
