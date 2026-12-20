@@ -82,7 +82,7 @@ npx cap open ios      # または android
 | 指定緊急避難場所 | 国土地理院 指定緊急避難場所データ（2023年12月13日公開分）。[mghs15/skhb-20231213-data](https://github.com/mghs15/skhb-20231213-data) を加工 | 国土地理院コンテンツ利用規約 |
 | 道路・橋・水域・駅・交差点の名前（信号機の名前） | Overture Maps 2026-12-16.0（OpenStreetMap 由来） | ODbL 1.0 |
 | 外壁写真つきの建物（LOD2） | 3D都市モデル（Project PLATEAU）東京都中央区 2025年度 建築物モデル LOD2 の 3D Tiles（国土交通省）。16,797棟。`tools/build_lod2.mjs` で座標を直し、写真を半分に縮めて変換 | CC BY 4.0 |
-| 道路・都市設備・単独木（LOD3） | 3D都市モデル（Project PLATEAU）東京都中央区 2025年度 交通（道路）モデル LOD3、都市設備モデル LOD3、植生モデル（単独木）LOD3 の 3D Tiles（国土交通省）。`tools/build_street.mjs` で座標を直し、500m 四方ごとにまとめて変換 | CC BY 4.0 |
+| 道路・都市設備・単独木（LOD3） | 3D都市モデル（Project PLATEAU）東京都中央区 2025年度 交通（道路）モデル LOD3、都市設備モデル LOD3、植生モデル（単独木）LOD3 の 3D Tiles（国土交通省）。`tools/build_street.mjs` で座標を直し、750m 四方ごとにまとめて変換 | CC BY 4.0 |
 | 歩く人のモデルと動き | [Microsoft Rocketbox Avatar Library](https://github.com/microsoft/Microsoft-Rocketbox)（Male_Adult_08、m_walk_neutral、m_idle_neutral_01）。FBX2glTF で glb に変換 | MIT License（`public/models/LICENSE-Rocketbox.md`） |
 | 地面と屋根の写真 | 国土地理院 シームレス空中写真（地理院タイル、対象範囲はズーム17、周辺はズーム14）を `tools/fetch_photo.py` でつなぎ合わせて同梱 | 国土地理院コンテンツ利用規約 |
 | 町名の一覧と代表点 | [Geolonia 住所データ](https://github.com/geolonia/japanese-addresses)（元データは国土交通省 位置参照情報ほか） | CC BY 4.0 |

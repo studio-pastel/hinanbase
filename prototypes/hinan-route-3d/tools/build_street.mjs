@@ -9,7 +9,7 @@
 // - 都市高速道路（高架・掘割）は、地面の道路と重なるので入れない。道路より 3m 以上高い所にある設備も入れない
 // - 道路は区分（車道・交差部・歩道・島）ごとの色を頂点に持たせる。写真は貼られていない
 // - 設備と木の写真は最大 512px に縮める
-// - 500m 四方ごとに 1 ファイル。出力は glb。このあと tools/glb_to_gltf.mjs で JSON＋画像に分ける
+// - 750m 四方ごとに 1 ファイル。出力は glb。このあと tools/glb_to_gltf.mjs で JSON＋画像に分ける
 import fs from 'fs'
 import path from 'path'
 import sharp from 'sharp'
@@ -27,7 +27,7 @@ const io = new NodeIO()
   .registerDependencies({ 'draco3d.decoder': await draco3d.createDecoderModule(), 'meshopt.encoder': MeshoptEncoder })
 await MeshoptEncoder.ready
 
-const CELL = 500
+const CELL = 750
 const ROAD_COLOR = { 車道部: [0.33, 0.34, 0.36], 車道交差部: [0.35, 0.36, 0.38], 歩道部: [0.7, 0.68, 0.63], 島: [0.58, 0.58, 0.55] }
 const ROAD_Y = { 車道部: 0.03, 車道交差部: 0.03, 歩道部: 0.05, 島: 0.05 }
 /** 路面に描かれたもの。道路のすぐ上に平らに置く */
