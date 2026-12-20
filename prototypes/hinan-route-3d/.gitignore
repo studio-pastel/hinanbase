@@ -3,3 +3,6 @@ dist
 
 # 外壁写真つきの建物（約110MB）。tools/fetch_lod2.py と tools/build_lod2.mjs で作る
 public/lod2/
+
+# 道路・設備・木（約20MB）。tools/fetch_street.py と tools/build_street.mjs で作る
+public/street/

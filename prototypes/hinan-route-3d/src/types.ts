@@ -60,6 +60,8 @@ export interface AppData {
   towns: Town[]
   /** 外壁写真つきの建物（PLATEAU LOD2）。同梱されていないときは null */
   lod2: Lod2 | null
+  /** 道路の区分・路面の標示・信号や柵・木（PLATEAU LOD3）。500m 四方ごと。同梱されていないときは null */
+  street: { source: string; tiles: { file: string; x0: number; x1: number; y0: number; y1: number }[] } | null
   /** 名前のある交差点（信号機の名前）。[x, y, 名前] */
   signals: [number, number, string][]
   /** 地図に重ねる名前（駅・橋・川）。[x, y, 名前] */

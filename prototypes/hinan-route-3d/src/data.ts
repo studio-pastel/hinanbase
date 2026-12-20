@@ -34,6 +34,14 @@ export async function loadData(): Promise<AppData> {
   } catch {
     lod2 = null
   }
+  // 道路・設備・木（PLATEAU LOD3）も、同梱されていなければ使わない
+  let street: AppData['street'] = null
+  try {
+    const r = await fetch('./street/index.json')
+    if (r.ok) street = await r.json()
+  } catch {
+    street = null
+  }
   // 交差点の名前は無くても動かす
   let signals: AppData['signals'] = []
   let stations: AppData['stations'] = []
@@ -59,7 +67,7 @@ export async function loadData(): Promise<AppData> {
   } catch {
     exterior = {}
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals, stations, bridges, waters, exterior }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, street, signals, stations, bridges, waters, exterior }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

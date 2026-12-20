@@ -58,6 +58,8 @@ export class Scene3D {
   private tiles: { state: 'none' | 'loading' | 'ready'; obj: THREE.Object3D | null }[] = []
   private tileLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder)
   private tileClock = 0
+  private streetTiles: { state: 'none' | 'loading' | 'ready'; obj: THREE.Object3D | null }[] = []
+  private streetMat = new THREE.MeshLambertMaterial({ vertexColors: true })
   /** 水面の高さ(0.1m単位)。建物の壁に水の線を描くのに使う */
   private wetData!: Uint8Array<ArrayBuffer>
   private wetTex!: THREE.DataTexture
@@ -123,8 +125,8 @@ export class Scene3D {
     this.controls.addEventListener('change', () => (this.needsRender = true))
 
     this.buildSky()
-    this.scene.add(new THREE.HemisphereLight('#dfeaf5', '#8f8776', 1.35))
-    this.sun = new THREE.DirectionalLight('#fff1d8', 2.3)
+    this.scene.add(new THREE.HemisphereLight('#dfeaf5', '#8f8776', 1.15))
+    this.sun = new THREE.DirectionalLight('#fff1d8', 2.7)
     this.sun.castShadow = true
     this.sun.shadow.mapSize.set(this.mobile ? 1024 : 2048, this.mobile ? 1024 : 2048)
     this.sun.shadow.bias = -0.0006
@@ -477,13 +479,14 @@ export class Scene3D {
 
   /** 外壁写真つきの建物を、見ている場所の近くだけ読み込む。離れたら捨てる */
   private updateTiles(dt: number) {
-    const info = this.data.lod2?.tiles
-    if (!info) return
     this.tileClock -= dt
     if (this.tileClock > 0) return
     this.tileClock = 0.25
     const f = this.controls.target
     const camDist = this.camera.position.distanceTo(f)
+    this.updateStreet(f, camDist)
+    const info = this.data.lod2?.tiles
+    if (!info) return
     const radius = this.tint || camDist > 2200 ? -1 : this.mobile ? 200 : Math.min(650, Math.max(380, camDist * 0.7))
     let loading = this.tiles.filter((t) => t.state === 'loading').length
     const order = info.map((t, i) => {
@@ -524,6 +527,65 @@ export class Scene3D {
         this.scene.remove(t.obj!)
         t.obj = null
         t.state = 'none'
+      }
+    }
+  }
+
+  /** 道路の区分・路面の標示・信号・木（PLATEAU LOD3）を、見ている場所の近くだけ読み込む */
+  private updateStreet(f: THREE.Vector3, camDist: number) {
+    const info = this.data.street?.tiles
+    if (!info) return
+    if (!this.streetTiles.length) this.streetTiles = info.map(() => ({ state: 'none', obj: null }))
+    const radius = camDist > 2600 ? -1 : this.mobile ? Math.min(450, Math.max(220, camDist * 0.6)) : Math.min(1100, Math.max(450, camDist * 0.9))
+    let loading = this.streetTiles.filter((t) => t.state === 'loading').length
+    const order = info.map((t, i) => {
+      const dx = Math.max(t.x0 - f.x, 0, f.x - t.x1), dy = Math.max(t.y0 + f.z, 0, -f.z - t.y1)
+      return { i, d: Math.hypot(dx, dy) }
+    }).sort((a, b) => a.d - b.d)
+    for (const { i, d } of order) {
+      const t = this.streetTiles[i]
+      if (d <= radius && t.state === 'none' && loading < 2) {
+        loading++
+        t.state = 'loading'
+        this.tileLoader.load(`./street/${info[i].file}`, (gltf) => {
+          gltf.scene.traverse((o) => {
+            const m = o as THREE.Mesh
+            if (!m.isMesh) return
+            const src = m.material as THREE.MeshStandardMaterial
+            if (o.parent?.name === 'road' || o.name === 'road') {
+              // 道路は区分ごとの色だけ。上向きの面として光を当てる
+              m.geometry.computeVertexNormals()
+              m.material = this.streetMat
+              m.receiveShadow = true
+            } else {
+              if (src.map) src.map.anisotropy = 4
+              m.material = new THREE.MeshLambertMaterial({ map: src.map, color: src.color, side: THREE.DoubleSide })
+              m.castShadow = m.receiveShadow = true
+            }
+            src.dispose()
+          })
+          t.obj = gltf.scene
+          t.state = 'ready'
+          this.scene.add(gltf.scene)
+          this.renderer.shadowMap.needsUpdate = true
+          this.needsRender = true
+        }, undefined, () => (t.state = 'none'))
+      } else if (t.state === 'ready' && (radius < 0 || d > radius * 1.6 + 150)) {
+        t.obj!.traverse((o) => {
+          const m = o as THREE.Mesh
+          if (!m.isMesh) return
+          m.geometry.dispose()
+          if (m.material !== this.streetMat) {
+            const mat = m.material as THREE.MeshLambertMaterial
+            mat.map?.dispose()
+            mat.dispose()
+          }
+        })
+        this.scene.remove(t.obj!)
+        t.obj = null
+        t.state = 'none'
+        this.renderer.shadowMap.needsUpdate = true
+        this.needsRender = true
       }
     }
   }
@@ -621,7 +683,8 @@ export class Scene3D {
       const w = ROAD_WIDTH[cls[e[3]]] ?? 3
       const hw = w / 2
       const c = e[4] ? bridge : w <= 2 ? walk : road
-      const y = w <= 2 ? 0.07 : 0.05
+      // PLATEAU の道路（区分つき）がある所では、その下に隠れる高さにする
+      const y = w <= 2 ? 0.015 : 0.01
       for (let i = 0; i < pts.length - 1; i++) {
         const [ax, ay] = pts[i], [bx, by] = pts[i + 1]
         const l = Math.hypot(bx - ax, by - ay)
@@ -799,6 +862,8 @@ export class Scene3D {
         for (let i = 0; i < g.nx; i++) {
           const k = j * g.nx + i
           pos[k * 3] = g.x0 + i * g.size
+          // 道路の面（PLATEAU）より上に置く
+          pos[k * 3 + 1] = 0.12
           pos[k * 3 + 2] = -(g.y0 + j * g.size)
         }
       }

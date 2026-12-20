@@ -904,6 +904,7 @@ function renderAbout() {
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
       ${data.lod2 ? `<li><b>外壁写真つきの建物</b><br/>${esc(data.lod2.source)}（国土交通省、CC BY 4.0）<small>外壁と屋根の写真は航空写真から作られたもので、路上の目線ではぼやけて見えます。近くの建物だけ読み込み、遠くは箱の形で表示します。</small></li>` : ''}
+      ${data.street ? `<li><b>道路・路面の標示・信号や柵・木</b><br/>${esc(data.street.source)}（国土交通省、CC BY 4.0）<small>車道・歩道の区分は中央区の全域にあります。横断歩道などの標示、信号、柵、木は、測量された一部の通りにしかありません。無い通りに実際に無いという意味ではありません。高低差は表示していないので、道路は平らに置いています。都市高速道路は表示していません。</small></li>` : ''}
       ${Object.keys(data.exterior).length ? `<li><b>避難場所の外観写真（${Object.keys(data.exterior).length}施設）</b><br/>Wikimedia Commons の写真を縮小して掲載<small>${Object.entries(data.exterior).map(([i, e]) => `${esc(data.shelters[Number(i)].name)}：<a href="${esc(e.page)}" target="_blank" rel="noopener">${esc(e.author)}</a>（${esc(e.license)}）`).join('／')}</small><small>外観写真のない施設は、航空写真だけを表示します。</small></li>` : ''}
       <li><b>避難場所の航空写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
       <li><b>交差点の名前</b><br/>Overture Maps（OpenStreetMap 由来）の信号機の名前（ODbL 1.0）<small>名前の付いた信号機がある交差点だけです。</small></li>
@@ -1115,6 +1116,7 @@ function cancelStory() {
   stopSim()
   draw()
   renderAll()
+  if (!settings.seenHelp) window.setTimeout(() => coach(), 600)
 }
 
 let capTimer = 0
@@ -1147,6 +1149,7 @@ function renderCap() {
       story.on = false
       story.phase = 'walk'
       caption('')
+      if (!settings.seenHelp) window.setTimeout(() => coach(), 600)
     }
   }
   inset()
