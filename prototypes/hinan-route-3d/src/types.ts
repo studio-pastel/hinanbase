@@ -70,6 +70,8 @@ export interface Town {
   n: string
   x: number
   y: number
+  /** 番（街区）ごとの代表点。[番, x, y] */
+  b: [string, number, number][]
 }
 
 export const NO_DEPTH = 65535

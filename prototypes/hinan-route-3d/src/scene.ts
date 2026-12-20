@@ -464,7 +464,12 @@ export class Scene3D {
     pole.position.y = 30
     const top = new THREE.Mesh(new THREE.SphereGeometry(7, 16, 12), mat)
     top.position.y = 64
-    g.add(pole, top)
+    // 真上から見ても分かるように、地面に輪を描く
+    const ring = new THREE.Mesh(new THREE.RingGeometry(13, 19, 32), new THREE.MeshBasicMaterial({ color: '#1a56b0', side: THREE.DoubleSide, depthTest: false, transparent: true, opacity: 0.9 }))
+    ring.rotation.x = -Math.PI / 2
+    ring.position.y = 1
+    ring.renderOrder = 11
+    g.add(pole, top, ring)
     return g
   }
 
@@ -716,6 +721,11 @@ export class Scene3D {
     return this.flyTo(f.pos, f.target, seconds)
   }
 
+  /** 地点をほぼ真上から見る（自宅の建物を選ぶとき） */
+  flyAbove(x: number, y: number, height: number, seconds: number) {
+    return this.flyTo(new THREE.Vector3(x, height, -y + height * 0.28), new THREE.Vector3(x, 0, -y), seconds)
+  }
+
   /** 地点を斜め上から見る */
   flyToPoint(x: number, y: number, dist: number, seconds: number) {
     return this.flyTo(new THREE.Vector3(x - dist * 0.25, dist * 0.6, -y + dist * 0.75), new THREE.Vector3(x, 0, -y), seconds)
@@ -727,6 +737,9 @@ export class Scene3D {
     const ndc = new THREE.Vector2(((clientX - r.left) / r.width) * 2 - 1, -((clientY - r.top) / r.height) * 2 + 1)
     const ray = new THREE.Raycaster()
     ray.setFromCamera(ndc, this.camera)
+    // 建物をタップしたときは、その建物の位置にする（地面まで突き抜けると奥にずれる）
+    const hits = ray.intersectObjects([this.wallMesh, ...this.roofMeshes.filter(Boolean)], false)
+    if (hits.length) return { x: hits[0].point.x, y: -hits[0].point.z }
     const hit = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
     return hit ? { x: hit.x, y: -hit.z } : null
   }
@@ -833,6 +846,7 @@ export class Scene3D {
     }
     if (!this.needsRender) return
     this.needsRender = false
+    this.homeMarker.scale.setScalar(Math.min(1, Math.max(0.25, this.camera.position.distanceTo(this.homeMarker.position) / 900)))
     // 遠くから見るときは、かすみを遠ざける
     const fog = this.scene.fog as THREE.Fog
     const cd = this.camera.position.distanceTo(this.controls.target)

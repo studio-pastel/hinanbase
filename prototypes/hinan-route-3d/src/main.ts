@@ -51,6 +51,8 @@ let current: Plan | null = null
 let selected = 0
 let kind: RouteKind = 'shortest'
 let picking = false
+/** 自宅の建物を地図で選んでいる間は、経路に合わせてカメラを動かさない */
+let pinning = false
 
 // シミュレーションの状態
 const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 20, water: 0, waterAnim: false }
@@ -151,7 +153,7 @@ function recompute() {
   scene.setMode(settings.mode)
   scene.setTint(settings.tint)
   applyTimeline()
-  draw()
+  draw(!pinning)
   renderRoute()
   renderSim()
   renderLegend()
@@ -161,7 +163,7 @@ function draw(frame = true) {
   const r = activeRoute()
   const cands = current?.candidates.map((c) => c.shelter) ?? []
   scene.setShelters(data.shelters, settings.mode, cands, r?.shelter ?? null)
-  scene.setRoute(r?.legs ?? null, settings.mode)
+  scene.setRoute(pinning ? null : (r?.legs ?? null), settings.mode)
   if (settings.home) scene.setHome(settings.home.x, settings.home.y)
   if (r && frame) scene.frame(r.legs.flatMap((l) => l.pts))
 }
@@ -640,7 +642,8 @@ function renderAbout() {
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
       <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
-      <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li></ul>
+      <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li>
+      <li><b>番（街区）ごとの位置</b><br/>Overture Maps の住所データ（OpenAddresses 収録の東京都のデータ、CC BY 4.0）<small>番までの位置で、号（建物ごと）の位置はありません。自宅の建物は地図で選んでください。</small></li></ul>
     <h3>このアプリで分かること・分からないこと</h3>
     <ul class="plain">
       <li>建物 ${data.buildings.length.toLocaleString()}棟のうち、洪水の想定浸水深の値があるのは ${nFlood.toLocaleString()}棟、高潮は ${nSurge.toLocaleString()}棟です。値のない建物は灰色で示し、0mとは扱いません（区域の外なのか、調べられていないのかを、このデータでは区別できません）。</li>
@@ -691,17 +694,82 @@ const STORIES: { id: StoryKind | 'guide'; title: string; text: string }[] = [
 const story = { on: false, run: 0, kind: 'surge' as StoryKind, phase: 'intro' as 'intro' | 'walk' | 'end', cap: '', sub: '' }
 const CANCEL = Symbol('cancel')
 
+let pinName: string | null = null
+
+/** 町を選んだあと、番を選ぶ */
+function openBlocks(t: Town) {
+  const el = $('onboard')
+  const nums = [...new Set(t.b.map((b) => b[0]))]
+  el.innerHTML = `<div class="sheet">
+    <p class="stepno">1 / 3　${esc(t.n)}</p>
+    <h1>何番ですか</h1>
+    <p class="hint">住所の「${esc(t.n)} ○番 △号」の、○番を選んでください。次の画面で、地図から自宅の建物を選びます。</p>
+    <div class="towns nums">${nums.map((n) => `<button data-num="${esc(n)}">${esc(n)}番</button>`).join('')}</div>
+    <div class="row">
+      <button class="btn" id="ob-back">町を選び直す</button>
+      <button class="btn" id="ob-skip">分からない（地図で探す）</button>
+    </div>
+  </div>`
+  el.querySelectorAll<HTMLElement>('[data-num]').forEach((b) => (b.onclick = () => {
+    const hit = t.b.find((x) => x[0] === b.dataset.num)!
+    startPin({ x: hit[1], y: hit[2] }, `${t.n}${hit[0]}番`)
+  }))
+  $('ob-back').onclick = () => openOnboard(1)
+  $('ob-skip').onclick = () => startPin({ x: t.x, y: t.y }, t.n)
+}
+
+/** 地図を真上近くから見せて、自宅の建物をタップしてもらう */
+function startPin(p: { x: number; y: number }, name: string) {
+  pinning = true
+  pinName = name
+  document.body.classList.add('pinning')
+  if (!setHome(p, name)) {
+    pinning = false
+    return
+  }
+  $('onboard').hidden = true
+  document.body.classList.add('story-on')
+  scene.resize()
+  renderPin(false)
+  scene.flyAbove(p.x, p.y, 230, 1.6)
+}
+
+function renderPin(chosen: boolean) {
+  const el = $('story')
+  el.hidden = false
+  el.innerHTML = `
+    <p class="stepno">2 / 3</p>
+    <p class="cap">${chosen ? 'この位置を自宅にします' : '自宅の建物をタップしてください'}</p>
+    <p class="sub">${esc(pinName ?? '')} のあたりを表示しています。青い印が自宅の位置です。${chosen ? '違うときは、もう一度タップしてください。' : '指で動かして探せます（2本指で拡大）。'}</p>
+    <div class="row">
+      <button class="btn" id="pin-back">戻る</button>
+      <button class="btn ${chosen ? 'primary' : ''}" id="pin-ok">${chosen ? 'ここで決定' : '印の位置のまま進む'}</button>
+    </div>`
+  scene.setBottomInset(el.offsetHeight)
+  $('pin-back').onclick = () => {
+    pinning = false
+    openOnboard(1)
+  }
+  $('pin-ok').onclick = () => {
+    pinning = false
+    openOnboard(2)
+  }
+}
+
 function openOnboard(step: 1 | 2) {
+  pinning = false
+  document.body.classList.remove('pinning')
   story.run++
   story.on = false
   stopSim()
   tl.playing = false
   $('story').hidden = true
+  scene.setBottomInset(0)
   const el = $('onboard')
   el.hidden = false
   if (step === 1) {
     el.innerHTML = `<div class="sheet">
-      <p class="stepno">1 / 2</p>
+      <p class="stepno">1 / 3</p>
       <h1>お住まいの町を選んでください</h1>
       <p class="hint">この試作が対応しているのは${esc(data.meta.area)}です。</p>
       <input id="town-q" type="search" inputmode="text" autocomplete="off" placeholder="町名を入力（例：勝どき、日本橋浜町）" aria-label="町名" />
@@ -710,7 +778,7 @@ function openOnboard(step: 1 | 2) {
         <button class="btn" id="ob-locate">現在地を使う</button>
         <button class="btn" id="ob-sample">サンプルで試す（勝どき）</button>
       </div>
-      <p class="note">選んだ場所はこの端末の中だけに保存し、外部には送りません。町の代表点を自宅の位置として使います。正確な位置には、あとで地図をタップして直せます。</p>
+      <p class="note">選んだ場所はこの端末の中だけに保存し、外部には送りません。町 → 番 → 地図で自宅の建物をタップ、の順に位置を決めます。</p>
     </div>`
     const list = $('town-list')
     const q = $<HTMLInputElement>('town-q')
@@ -722,18 +790,19 @@ function openOnboard(step: 1 | 2) {
         : `<p class="hint">「${esc(k)}」を含む町名は、${esc(data.meta.area)}の一覧にありません。</p>`
       list.querySelectorAll<HTMLElement>('[data-town]').forEach((b) => (b.onclick = () => {
         const t = data.towns.find((x: Town) => x.n === b.dataset.town)!
-        if (setHome({ x: t.x, y: t.y }, t.n)) openOnboard(2)
+        if (t.b.length) openBlocks(t)
+        else startPin({ x: t.x, y: t.y }, t.n)
       }))
     }
     q.oninput = fill
     fill()
-    $('ob-locate').onclick = () => locate(() => openOnboard(2))
+    $('ob-locate').onclick = () => locate(() => startPin(settings.home!, '現在地'))
     $('ob-sample').onclick = () => {
       if (setHome(toLocal(data.meta, 139.7772, 35.6578), '勝どき（サンプル）')) openOnboard(2)
     }
   } else {
     el.innerHTML = `<div class="sheet">
-      <p class="stepno">2 / 2</p>
+      <p class="stepno">3 / 3</p>
       <h1>何を見ますか</h1>
       <p class="hint">選ぶと、すぐに3Dの映像が始まります。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
       <div class="choices">${STORIES.map((s) => `<button data-story="${s.id}"><b>${s.title}</b><span>${s.text}</span></button>`).join('')}</div>
@@ -768,6 +837,7 @@ function leaveStory() {
   document.body.classList.remove('story-on')
   scene.setBottomInset(0)
   scene.resize()
+  draw(false)
   renderRoute()
   renderSim()
   renderLegend()
@@ -954,7 +1024,7 @@ function openTutorial() {
   el.innerHTML = `<div class="sheet">
     <h1>使い方</h1>
     <ol class="howto">
-      <li><b>町を選ぶ → 見たいものを選ぶ</b><span>選ぶとすぐに3Dの映像が始まります。「ほかを見る」でいつでも選び直せます。</span></li>
+      <li><b>町と番を選ぶ → 地図で自宅の建物をタップ → 見たいものを選ぶ</b><span>選ぶとすぐに3Dの映像が始まります。「ほかを見る」でいつでも選び直せます。</span></li>
       <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。歩いている間は「上空」の視点で動かせます。</span></li>
       <li><b>歩く映像</b><span>視点は「背後」「目線」「上空」。速さも変えられます。左上に、経過時間・残りの距離・その地点の浸水の想定が出ます。</span></li>
       <li><b>くわしく見る</b><span>ほかの避難場所、経路の注意点（橋・階段・想定浸水深）、歩く速さ、水位の重ね合わせ。自宅の位置は「自宅を選び直す」を押してから地図をタップします。</span></li>
@@ -997,9 +1067,12 @@ async function main() {
   canvas.addEventListener('pointerdown', (e) => (down = { x: e.clientX, y: e.clientY }))
   canvas.addEventListener('pointerup', (e) => {
     if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 6) return
-    if (!picking && settings.home) return
+    if (!picking && !pinning && settings.home) return
     const p = scene.pick(e.clientX, e.clientY)
-    if (p) setHome(p)
+    if (!p) return
+    if (pinning) {
+      if (setHome(p, pinName)) renderPin(true)
+    } else setHome(p, settings.homeName)
   })
 
   renderGuide()

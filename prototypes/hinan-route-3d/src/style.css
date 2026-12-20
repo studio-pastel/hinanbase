@@ -166,3 +166,6 @@ body.story-on #panel { display: none; }
 #story .row .lbl { min-width: 0; }
 body.story-on #legend { bottom: auto; top: 8px; left: auto; right: 8px; max-width: 46%; }
 #story #st-play { flex: 0 0 6.2em; }
+.towns.nums button { min-width: 4.2em; }
+#story .stepno { margin: 0; font-size: 12px; color: var(--sub); font-weight: 700; letter-spacing: 0.08em; }
+body.pinning #legend, body.pinning #labels { display: none; }

@@ -47,3 +47,4 @@ out=sys.argv[1]
 rel="release/2026-12-16.0"
 fetch(f"{rel}/theme=transportation/type=segment/",bb,f"{out}/segments.parquet")
 fetch(f"{rel}/theme=base/type=water/",bb,f"{out}/water.parquet")
+fetch(f"{rel}/theme=addresses/type=address/",bb,f"{out}/addresses.parquet")
