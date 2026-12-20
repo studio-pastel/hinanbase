@@ -6,6 +6,7 @@ import { HOUSING_LABEL, MEMBER_LABEL, PHASES, SOURCES, stepsFor } from './guide'
 import type { Housing, Member } from './guide'
 import { DEPTH_BANDS, RANK_COLORS, Scene3D } from './scene'
 import { formatSpan, limitHours, Timeline } from './timeline'
+import { FIGURES, figuresSvg } from './figures'
 import type { TimelineData } from './timeline'
 import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
@@ -655,7 +656,17 @@ function renderSim() {
     </div>
     <p class="note">100%が、${settings.mode === 'flood' ? '想定最大規模の洪水' : '東京都の高潮浸水想定'}での浸水の深さです。水が増えていく速さは公開データに含まれていないため、<b>水位の上がり方は見せ方であって、予測ではありません。</b>実際には、浸水が始まる前に避難を終えることが前提です。</p>
     ${profileSvg(r)}
-    <p class="hint">経路に沿った想定浸水深（左が自宅、右が避難場所。灰色はデータのない区間）</p>` : water ? '' : `
+    <p class="hint">経路に沿った想定浸水深（左が自宅、右が避難場所。灰色はデータのない区間）</p>
+    <h3>だれにとって、どのくらいの深さか</h3>
+    ${r.summary.depthMax === null ? '<p class="note">この経路には想定浸水深のデータがないため、図を出せません。</p>' : `
+    <div class="figbox">${figuresSvg(r.summary.depthMax)}</div>
+    <p class="hint">この経路でいちばん深い地点の想定（${r.summary.depthMax.toFixed(1)}m）を、4つの姿に重ねた図</p>`}
+    <ul class="plain">
+      <li>大人の男性で試した実験では、ひざの高さ（40〜50cm）までは歩けても、股下（約80cm）で歩きづらくなり、腰（約1m）では歩くのが非常に難しくなります。流れがあると、もっと浅くても歩けません（国土交通省の資料）。</li>
+      <li>こどもは、50〜70cmで避難が難しくなるとされています（国土交通省 四国地方整備局の資料）。</li>
+      <li>ベビーカーと車椅子については、通れる深さの公的な目安を見つけられませんでした。浅い水でも段差や溝が見えなくなり、車輪が取られます。<b>水が来る前に動くこと</b>が前提です。</li>
+      <li>図の寸法：大人 ${FIGURES.adult}m、こども ${FIGURES.child}m（6歳の全国平均身長、学校保健統計調査 令和6年度）。ベビーカーの座面（${FIGURES.strollerSeat}m）と車椅子の座面（${FIGURES.wheelchairSeat}m）は製品によって違い、基準値ではなく絵のための目安です。</li>
+    </ul>` : water ? '' : `
     <p class="note">${settings.mode === 'quake' ? '地震のあとは、建物や塀の倒壊、火災、液状化などで道がふさがることがあります。この表示は平常時の街の形で、被害のようすは再現していません。' : '大規模な火事では、風向きと延焼の方向で安全な経路が変わります。この表示は平常時の街の形です。'}</p>`}`
   const tint = document.getElementById('tint') as HTMLInputElement | null
   if (tint) tint.onchange = () => {
@@ -764,11 +775,11 @@ function updateHud(dt: number) {
     const now = tlNow()
     const rank = timeline!.rankAt(tl.scn, timeline!.frameAt(tl.scn, now), p.x, p.y)
     scene.setGauge(timeline!.data.rankFloor[rank], rank === 0 ? '' : `浸水 ${timeline!.data.rankLabels[rank]}`)
-    depth = `<div class="depth"><span>破堤から ${formatSpan(now)}・この地点の浸水</span><b>${timeline!.data.rankLabels[rank]}</b></div>`
+    depth = `<div class="depth"><span>破堤から ${formatSpan(now)}・この地点の浸水</span><b>${timeline!.data.rankLabels[rank]}</b></div>${rank > 0 ? `<div class="fig">${figuresSvg(timeline!.data.rankFloor[rank], true)}<small>水面は区分の下限（${timeline!.data.rankFloor[rank]}m）で描いています</small></div>` : ''}`
   } else if (settings.mode === 'flood' || settings.mode === 'surge') {
     const d = depthAt(data, settings.mode, p.x, p.y)
     scene.setGauge(d, d === null ? '' : `想定 ${d.toFixed(1)}m`)
-    depth = `<div class="depth"><span>この地点の想定浸水深${d === null ? '' : `（${depthWords(d)}）`}</span><b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b></div>`
+    depth = `<div class="depth"><span>この地点の想定浸水深${d === null ? '' : `（${depthWords(d)}）`}</span><b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b></div>${d !== null && d > 0 ? `<div class="fig">${figuresSvg(d, true)}</div>` : ''}`
   } else scene.setGauge(null)
   const dHere = depthAt(data, settings.mode, p.x, p.y)
   const under = !tlActive() && scene.cameraMode === 'follow' && dHere !== null && dHere * sim.water > scene.eyeHeight

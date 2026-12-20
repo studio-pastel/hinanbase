@@ -125,3 +125,18 @@ describe('浸水の時間変化を24時間までに絞る', () => {
     expect(tl.arrival(0, 10, 0)).toBeNull()
   })
 })
+
+import { figureWords, figuresSvg } from '../src/figures'
+
+describe('浸水の深さと人の比較', () => {
+  it('深さごとの一言', () => {
+    expect(figureWords(0.3)).toEqual({ adult: 'ひざより下', child: '身長の約25%', stroller: '座面より下', wheelchair: '座面より下' })
+    expect(figureWords(0.5).wheelchair).toBe('座面より上')
+    expect(figureWords(1.2).child).toBe('身長より深い')
+  })
+  it('データがないときは水も一言も描かない', () => {
+    const s = figuresSvg(null)
+    expect(s).not.toContain('fill-opacity="0.5"')
+    expect(s).not.toContain('浸水なし')
+  })
+})
