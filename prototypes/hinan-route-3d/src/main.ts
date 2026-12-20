@@ -6,7 +6,7 @@ import { HOUSING_LABEL, MEMBER_LABEL, PHASES, SOURCES, stepsFor } from './guide'
 import type { Housing, Member } from './guide'
 import { DEPTH_BANDS, RANK_COLORS, Scene3D } from './scene'
 import { formatSpan, limitHours, Timeline } from './timeline'
-import { FIGURES, figuresSvg } from './figures'
+import { FIGURES, figureWords, figuresSvg } from './figures'
 import type { TimelineData } from './timeline'
 import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
@@ -38,7 +38,8 @@ const STEP_ICON: Record<string, string> = { start: ICON.straight, straight: ICON
 
 /** 下の操作バーと字幕に隠れる高さを、3Dの画面の中心合わせに伝える */
 function inset() {
-  scene.setBottomInset($('bottom').offsetHeight)
+  // 広い画面では下の面は左に寄るので、地図の見える範囲は狭めない
+  scene.setBottomInset(window.innerWidth > 720 ? 0 : $('bottom').offsetHeight)
 }
 
 // 画面をまたいで覚えておく設定
@@ -84,7 +85,7 @@ let allSignals: { x: number; y: number; name: string }[] = []
 let pinning = false
 
 // シミュレーションの状態
-const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 3, water: 0, waterAnim: false }
+const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 3, water: 0, waterAnim: false, figOpen: false }
 
 // 浸水の時間変化（浸水ナビ）。minute は「破堤からの経過時間」、depart は歩きはじめた時刻
 /** 浸水の時間変化は、破堤からこの時間までを扱う */
@@ -191,7 +192,6 @@ function recompute() {
 
 function renderAll() {
   renderPlace()
-  renderCard()
   renderDock()
   renderRoute()
   renderSim()
@@ -272,56 +272,6 @@ function renderPlace() {
   el.innerHTML = `${ICON.pin}<span>${esc(settings.homeName ?? '選んだ地点')}</span><em>変更</em>`
 }
 
-/** 右上のカード：選ばれている避難場所 */
-function renderCard() {
-  const el = $('card')
-  el.hidden = !settings.home || pinning
-  if (el.hidden) return
-  el.classList.toggle('walking', !!sim.line)
-  if (!current || !current.candidates.length) {
-    el.innerHTML = `<div class="body">
-      <h2>${current ? '避難場所の登録がありません' : '近くに道路のデータがありません'}</h2>
-      <p class="addr">${current
-        ? `この範囲には、「${MODE_LABEL[settings.mode]}」に対応する指定緊急避難場所が、国土地理院のデータに登録されていません。自治体が別の形で避難先を定めていることがあります。公式情報で確かめてください。`
-        : '場所を選び直してください。'}</p></div>`
-    return
-  }
-  const c = current.candidates[selected]
-  const r = activeRoute()!
-  const idx = data.shelters.indexOf(c.shelter)
-  const ext = data.exterior[idx]
-  const water = settings.mode === 'flood' || settings.mode === 'surge'
-  const dd = depthAt(data, settings.mode, c.shelter.x, c.shelter.y)
-  const facts: string[] = []
-  if (water) facts.push(`<li><span>この地点の想定浸水深</span><b>${dd === null ? 'データなし' : `${dd.toFixed(1)}m`}</b></li>`)
-  if (water) facts.push(`<li><span>経路の最大</span><b>${r.summary.depthMax === null ? 'データなし' : `${r.summary.depthMax.toFixed(1)}m`}</b></li>`)
-  facts.push(`<li><span>橋</span><b>${r.summary.bridges ? `${r.summary.bridges}か所` : 'なし'}</b></li>`)
-  facts.push(`<li><span>階段</span><b>${r.summary.stepsLen > 0 ? m(r.summary.stepsLen) : 'なし'}</b></li>`)
-  const n = current.candidates.length
-  el.innerHTML = `
-    <button class="photo" id="card-photo" type="button" aria-label="${esc(c.shelter.name)} をくわしく見る">
-      ${ext
-        ? `<img src="./shelters/${esc(ext.file)}" alt="${esc(c.shelter.name)} の外観写真" /><span><i>写真：</i>${esc(ext.author)}／${esc(ext.license)}</span>`
-        : `<img src="./shelters/${idx}.jpg" alt="${esc(c.shelter.name)} 付近の航空写真" /><span><i>航空写真：</i>国土地理院</span>`}
-    </button>
-    <div class="body">
-      <p class="kicker"><i></i>「${MODE_LABEL[settings.mode]}」の指定緊急避難場所</p>
-      <h2>${esc(c.shelter.name)}</h2>
-      <p class="dist"><b>${m(r.length)}</b><span>徒歩 約${formatMinutes(r.length, speed().mps)}</span></p>
-      <ul class="facts">${facts.join('')}</ul>
-      <div class="pager">
-        ${n > 1 ? `<button id="card-prev" type="button" aria-label="前の候補">${ICON.prev}</button><span>${selected + 1} / ${n}</span><button id="card-next" type="button" aria-label="次の候補">${ICON.next}</button>` : '<span>候補は1か所</span>'}
-        <button id="card-more" class="txt" type="button">くわしく</button>
-      </div>
-    </div>`
-  $('card-photo').onclick = () => showTab('route')
-  $('card-more').onclick = () => showTab('route')
-  const prev = document.getElementById('card-prev')
-  if (prev) prev.onclick = () => select(selected - 1)
-  const next = document.getElementById('card-next')
-  if (next) next.onclick = () => select(selected + 1)
-}
-
 const CAMS: [CameraMode, string][] = [['bird', '俯瞰'], ['follow', '背後']]
 const RATES = [1, 3, 10, 30]
 
@@ -329,24 +279,51 @@ const RATES = [1, 3, 10, 30]
 function renderDock() {
   const el = $('dock')
   el.hidden = !settings.home || pinning
+  $('app').classList.toggle('walking', !!sim.line && !el.hidden)
   if (el.hidden) return inset()
   const r = activeRoute()
   if (story.on && story.phase === 'intro') {
+    el.className = ''
     el.innerHTML = '<div class="row"><button class="btn" id="dk-skip" type="button">解説をとばす</button></div>'
     $('dk-skip').onclick = cancelStory
     return inset()
   }
   if (sim.line && r) {
+    const total = sim.line.total
+    const ticks = nav ? nav.steps.filter((x) => x.kind === 'left' || x.kind === 'right').map((x) => `<i style="left:${((x.at / total) * 100).toFixed(1)}%"><u>${x.kind === 'left' ? '左' : '右'}</u></i>`).join('') : ''
+    const water = settings.mode === 'flood' || settings.mode === 'surge'
+    el.className = 'walking'
     el.innerHTML = `
-      <div class="row">
-        <button class="icon primary" id="dk-play" type="button" aria-label="${sim.playing ? '一時停止' : '再生'}">${sim.playing ? ICON.pause : ICON.play}</button>
-        <input type="range" id="scrub" min="0" max="1000" value="${Math.round((sim.dist / sim.line.total) * 1000)}" aria-label="経路上の位置" />
-        <button class="icon" id="dk-stop" type="button" aria-label="歩くのをやめる">${ICON.close}</button>
+      <div class="hud3">
+        <div><b id="hud-remain"></b><span>あと</span></div>
+        <div><b id="hud-eta"></b><span>到着まで</span></div>
+        <button class="icon stop" id="dk-stop" type="button" aria-label="歩くのをやめる">${ICON.close}</button>
       </div>
-      <div class="row">
-        <div class="seg" role="group" aria-label="視点">${CAMS.map(([k, t]) => `<button data-cam="${k}" aria-pressed="${scene.cameraMode === k}" type="button">${t}</button>`).join('')}</div>
-        <div class="seg" role="group" aria-label="再生の速さ">${RATES.map((v) => `<button data-rate="${v}" aria-pressed="${sim.rate === v}" type="button">${v}倍</button>`).join('')}</div>
-      </div>`
+      ${water ? `<button class="band" id="hud-band" type="button" aria-expanded="${sim.figOpen}" aria-label="浸水の深さを、大人・こども・ベビーカー・車椅子と見比べる"><b id="hud-depth"></b><span id="hud-words"></span><em>${sim.figOpen ? '図を閉じる' : '図で見る'}</em></button>
+      <div class="fig" id="hud-fig" ${sim.figOpen ? '' : 'hidden'}></div>` : ''}
+      <div class="tline">
+        <button class="icon primary" id="dk-play" type="button" aria-label="${sim.playing ? '一時停止' : '再生'}">${sim.playing ? ICON.pause : ICON.play}</button>
+        <div class="track"><div class="ticks">${ticks}</div><input type="range" id="scrub" min="0" max="1000" value="${Math.round((sim.dist / total) * 1000)}" aria-label="経路上の位置" /></div>
+        <button class="chipbtn" id="dk-cam" type="button" aria-label="視点を切り替える">${CAMS.find(([k]) => k === scene.cameraMode)?.[1] ?? '俯瞰'}</button>
+        <button class="chipbtn" id="dk-rate" type="button" aria-label="再生の速さを切り替える">${sim.rate}倍</button>
+      </div>
+      <p class="tlnote" id="hud-tl" hidden></p>`
+    hud = {}
+    const band = document.getElementById('hud-band')
+    if (band) band.onclick = () => {
+      sim.figOpen = !sim.figOpen
+      renderDock()
+    }
+    $('dk-cam').onclick = () => {
+      const i = CAMS.findIndex(([k]) => k === scene.cameraMode)
+      const nx = CAMS[(i + 1) % CAMS.length]
+      scene.setCameraMode(nx[0])
+      $('dk-cam').textContent = nx[1]
+    }
+    $('dk-rate').onclick = () => {
+      sim.rate = RATES[(RATES.indexOf(sim.rate) + 1) % RATES.length]
+      $('dk-rate').textContent = `${sim.rate}倍`
+    }
     $('dk-play').onclick = () => {
       if (sim.dist >= simEnd(r, sim.line!.total) - 0.01) sim.dist = simStart(r)
       sim.playing = !sim.playing
@@ -367,26 +344,56 @@ function renderDock() {
         $('dk-play').innerHTML = ICON.play
       }
     }
-    el.querySelectorAll<HTMLElement>('[data-cam]').forEach((b) => (b.onclick = () => {
-      scene.setCameraMode(b.dataset.cam as CameraMode)
-      el.querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
-    }))
-    el.querySelectorAll<HTMLElement>('[data-rate]').forEach((b) => (b.onclick = () => {
-      sim.rate = Number(b.dataset.rate)
-      el.querySelectorAll('[data-rate]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
-    }))
     return inset()
   }
   const water = (settings.mode === 'flood' || settings.mode === 'surge') && !tlActive()
   const wet = sim.water > 0 || sim.waterAnim
+  el.className = ''
+  const c = current?.candidates[selected]
+  let dest = ''
+  if (!c || !r) {
+    dest = `<div class="none"><b>${current ? '避難場所の登録がありません' : '近くに道路のデータがありません'}</b><p>${current
+      ? `この範囲には、「${MODE_LABEL[settings.mode]}」に対応する指定緊急避難場所が、国土地理院のデータに登録されていません。自治体が別の形で避難先を定めていることがあります。公式情報で確かめてください。`
+      : '場所を選び直してください。'}</p></div>`
+  } else {
+    const idx = data.shelters.indexOf(c.shelter)
+    const ext = data.exterior[idx]
+    const n = current!.candidates.length
+    const waterMode = settings.mode === 'flood' || settings.mode === 'surge'
+    const third = waterMode
+      ? `<div class="d"><b>${r.summary.depthMax === null ? '<small>データなし</small>' : `${r.summary.depthMax.toFixed(1)}m`}</b><span>経路の最大浸水</span></div>`
+      : `<div><b>${r.summary.bridges ? `${r.summary.bridges}か所` : 'なし'}</b><span>橋</span></div>`
+    dest = `
+    <div class="dest">
+      <button class="thumb" id="dk-photo" type="button" aria-label="${esc(c.shelter.name)} をくわしく見る"><img src="./shelters/${ext ? esc(ext.file) : `${idx}.jpg`}" alt="${esc(c.shelter.name)} ${ext ? 'の外観写真' : '付近の航空写真'}" /></button>
+      <div class="txt">
+        <p class="kicker">「${MODE_LABEL[settings.mode]}」の指定緊急避難場所</p>
+        <h2>${esc(c.shelter.name)}</h2>
+        <small>${ext ? `写真：${esc(ext.author)}／${esc(ext.license)}` : '航空写真：国土地理院'}</small>
+      </div>
+      ${n > 1 ? `<div class="pager"><button id="dk-prev" type="button" aria-label="前の候補">${ICON.prev}</button><span>${selected + 1}/${n}</span><button id="dk-next" type="button" aria-label="次の候補">${ICON.next}</button></div>` : ''}
+    </div>
+    <div class="stats">
+      <div><b>${m(r.length)}</b><span>道のり</span></div>
+      <div><b>約${formatMinutes(r.length, speed().mps)}</b><span>徒歩</span></div>
+      ${third}
+    </div>`
+  }
   el.innerHTML = `
     <div class="seg modes" role="group" aria-label="災害の種類">${(Object.keys(MODE_LABEL) as Mode[])
       .map((k) => `<button data-mode="${k}" aria-pressed="${settings.mode === k}" type="button">${MODE_LABEL[k]}</button>`).join('')}</div>
+    ${dest}
     <div class="row">
       <button class="btn primary" id="dk-go" type="button" ${r ? '' : 'disabled'}>${ICON.play}<span>歩いてみる</span></button>
       ${water ? `<button class="btn" id="dk-water" type="button" aria-pressed="${wet}">${ICON.drop}<span>水位</span></button>` : ''}
       <button class="btn" id="dk-more" type="button">${ICON.more}<span>くわしく</span></button>
     </div>`
+  const ph = document.getElementById('dk-photo')
+  if (ph) ph.onclick = () => showTab('route')
+  const prev = document.getElementById('dk-prev')
+  if (prev) prev.onclick = () => select(selected - 1)
+  const next = document.getElementById('dk-next')
+  if (next) next.onclick = () => select(selected + 1)
   el.querySelectorAll<HTMLElement>('[data-mode]').forEach((b) => (b.onclick = () => {
     story.run++
     story.on = false
@@ -750,6 +757,7 @@ function setWater(level: number) {
 }
 
 let navHtml = ''
+let hud: Record<string, string> = {}
 
 /** 歩いている間の表示（左上の道案内）と、歩く人・カメラの位置 */
 function updateHud(dt: number) {
@@ -769,23 +777,35 @@ function updateHud(dt: number) {
     if (leg.edge[5]) tags.push('<em class="warn">地下道・アンダーパス</em>')
     if (graph.classes[leg.edge[3]] === 'steps') tags.push('<em class="warn">階段</em>')
   }
-  let depth = ''
+  // 浸水の深さの帯。色は地図の色分けと同じ
+  let dNum = ''
+  let dWords = ''
+  let dColor = '#e2e8f0'
+  let dFig: number | null = null
+  let tlNote = ''
   if (tlActive()) {
     applyTimeline()
     const now = tlNow()
     const rank = timeline!.rankAt(tl.scn, timeline!.frameAt(tl.scn, now), p.x, p.y)
-    scene.setGauge(timeline!.data.rankFloor[rank], rank === 0 ? '' : `浸水 ${timeline!.data.rankLabels[rank]}`)
-    depth = `<div class="depth"><span>破堤から ${formatSpan(now)}・この地点の浸水</span><b>${timeline!.data.rankLabels[rank]}</b></div>${rank > 0 ? `<div class="fig">${figuresSvg(timeline!.data.rankFloor[rank], true)}<small>水面は区分の下限（${timeline!.data.rankFloor[rank]}m）で描いています</small></div>` : ''}`
+    const floor = timeline!.data.rankFloor[rank]
+    scene.setGauge(floor, rank === 0 ? '' : `浸水 ${timeline!.data.rankLabels[rank]}`)
+    dNum = rank === 0 ? '浸水なし' : timeline!.data.rankLabels[rank]
+    dWords = rank === 0 ? 'この時刻、この地点にはまだ水が届いていません' : `区分の下限 ${floor}m で比べると、大人：${figureWords(floor).adult}／こども：${figureWords(floor).child}`
+    dColor = rank === 0 ? '#e2e8f0' : RANK_COLORS[rank]
+    dFig = rank === 0 ? null : floor
+    tlNote = `破堤から ${formatSpan(now)}（${timeline!.data.scenarios[tl.scn].location} の堤防が切れた想定）`
   } else if (settings.mode === 'flood' || settings.mode === 'surge') {
     const d = depthAt(data, settings.mode, p.x, p.y)
     scene.setGauge(d, d === null ? '' : `想定 ${d.toFixed(1)}m`)
-    depth = `<div class="depth"><span>この地点の想定浸水深${d === null ? '' : `（${depthWords(d)}）`}</span><b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b></div>${d !== null && d > 0 ? `<div class="fig">${figuresSvg(d, true)}</div>` : ''}`
+    dNum = d === null ? 'データなし' : `${d.toFixed(1)}m`
+    dWords = d === null ? 'この地点には想定浸水深のデータがありません' : d < 0.01 ? 'この地点に浸水の想定はありません' : `大人：${figureWords(d).adult}／こども：${figureWords(d).child}`
+    dColor = d === null ? '#cbd5e1' : d < 0.01 ? '#e2e8f0' : (DEPTH_BANDS.find((x) => d < x.max) ?? DEPTH_BANDS[DEPTH_BANDS.length - 1]).color
+    dFig = d !== null && d >= 0.01 ? d : null
   } else scene.setGauge(null)
   const dHere = depthAt(data, settings.mode, p.x, p.y)
   const under = !tlActive() && scene.cameraMode === 'follow' && dHere !== null && dHere * sim.water > scene.eyeHeight
   $('app').classList.toggle('underwater', under)
   if (under) tags.unshift('<em class="warn">視点が水面より下です</em>')
-  const sec = Math.max(0, sim.dist - simStart(r)) / speed().mps
   const remain = Math.max(0, simEnd(r, line.total) - sim.dist)
   let next = ''
   if (nav) {
@@ -795,14 +815,32 @@ function updateHud(dt: number) {
   }
   const street = nav?.legStreet[p.leg] ?? null
   const html = `${next}
-    <div class="now"><b>${street ? esc(street) : '名前のない道'}</b><span>${Math.floor(sec / 60)}分${String(Math.floor(sec % 60)).padStart(2, '0')}秒・あと ${m(Math.round(remain / 5) * 5)}</span></div>
-    ${depth}${tags.length ? `<div class="tags">${tags.join('')}</div>` : ''}`
+    <div class="now"><b>${street ? esc(street) : '名前のない道'}</b>${tags.length ? `<span class="tags">${tags.join('')}</span>` : ''}</div>`
   const el = $('nav')
   if (html !== navHtml) {
     navHtml = html
     el.innerHTML = html
   }
   el.hidden = false
+  // 下の数字。変わったところだけ書き換える
+  const set = (id: string, key: string, v: string, apply: (e: HTMLElement) => void) => {
+    if (hud[key] === v) return
+    const e = document.getElementById(id)
+    if (!e) return
+    hud[key] = v
+    apply(e)
+  }
+  const etaMin = Math.ceil(remain / speed().mps / 60)
+  set('hud-remain', 'remain', remain < 3 ? '到着' : m(Math.round(remain / 5) * 5), (e) => (e.textContent = hud.remain))
+  set('hud-eta', 'eta', remain < 3 ? '0分' : `約${etaMin}分`, (e) => (e.textContent = hud.eta))
+  set('hud-depth', 'dnum', dNum, (e) => (e.textContent = dNum))
+  set('hud-words', 'dwords', dWords, (e) => (e.textContent = dWords))
+  set('hud-band', 'dcolor', dColor, (e) => e.style.setProperty('--band', dColor))
+  set('hud-fig', 'dfig', String(dFig), (e) => (e.innerHTML = dFig === null ? '<p>この地点では、比べる深さがありません。</p>' : figuresSvg(dFig)))
+  set('hud-tl', 'tl', tlNote, (e) => {
+    e.textContent = tlNote
+    e.hidden = !tlNote
+  })
   const scrub = document.getElementById('scrub') as HTMLInputElement | null
   if (scrub && document.activeElement !== scrub) scrub.value = String(Math.round((sim.dist / line.total) * 1000))
   const pos = document.getElementById('profile-pos')
@@ -1058,7 +1096,7 @@ function openOnboard(step: 1 | 2) {
       el.hidden = true
       const r = activeRoute()
       if (r) scene.flyToPoints(r.legs.flatMap((l) => l.pts), 1.6)
-      if (!settings.seenHelp) openTutorial()
+      if (!settings.seenHelp) window.setTimeout(() => coach(), 1700)
     }
   }
 }
@@ -1257,6 +1295,46 @@ function kind_reset() {
   kind = 'shortest'
 }
 
+/** はじめての人向けに、実際の画面の上で順に指し示す */
+const COACH: { sel: string; title: string; text: string }[] = [
+  { sel: '#place', title: '選んだ場所', text: 'ここを押すと、いつでも場所を選び直せます。' },
+  { sel: '#dock .dest', title: '最寄りの避難場所', text: '写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定です。矢印でほかの候補に切り替えられます。' },
+  { sel: '#dock .modes', title: '災害の種類', text: '洪水・高潮・地震・大規模な火事で、対応する避難場所と経路が変わります。' },
+  { sel: '#dk-go', title: '歩いてみる', text: '街の中を歩く映像で、道のりを確かめます。曲がる地点と、その場所の浸水の深さが出ます。' },
+  { sel: '#tools', title: '方位と使い方', text: '方位の印で北が上に戻ります。「？」で、使い方と注意をいつでも読めます。' },
+]
+
+function coach(i = 0) {
+  let el = document.getElementById('coach')
+  const done = () => {
+    el?.remove()
+    settings.seenHelp = true
+    save()
+  }
+  const step = COACH[i]
+  const target = step ? (document.querySelector(step.sel) as HTMLElement | null) : null
+  if (!step) return done()
+  if (!target || target.offsetParent === null) return coach(i + 1)
+  if (!el) {
+    el = document.createElement('div')
+    el.id = 'coach'
+    document.querySelector('main')!.appendChild(el)
+  }
+  const host = document.querySelector('main')!.getBoundingClientRect()
+  const r = target.getBoundingClientRect()
+  const pad = 6
+  const wide = host.width > 720
+  const top = r.top - host.top - pad
+  const below = top + r.height + pad * 2 + 170 < host.height
+  el.innerHTML = `<div class="hole" style="left:${r.left - host.left - pad}px;top:${top}px;width:${r.width + pad * 2}px;height:${r.height + pad * 2}px"></div>
+    <div class="tip" role="dialog" aria-label="${esc(step.title)}" style="${wide ? `left:${Math.max(14, Math.min(r.left - host.left, host.width - 394))}px;right:auto;width:380px;` : ''}${below ? `top:${top + r.height + pad * 2 + 10}px` : `bottom:${host.height - top + 10}px`}">
+      <p class="stepno">${i + 1} / ${COACH.length}</p><b>${esc(step.title)}</b><p>${esc(step.text)}</p>
+      <div class="row"><button class="btn sm" id="coach-skip" type="button">とばす</button><button class="btn sm primary" id="coach-next" type="button">${i === COACH.length - 1 ? 'はじめる' : '次へ'}</button></div>
+    </div>`
+  $('coach-skip').onclick = done
+  $('coach-next').onclick = () => coach(i + 1)
+}
+
 function openTutorial() {
   const el = $('tutorial')
   el.hidden = false
@@ -1265,13 +1343,13 @@ function openTutorial() {
     <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
     <ol class="howto">
       <li><b>場所を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
-      <li><b>右上のカード</b><span>最寄りの指定緊急避難場所です。航空写真、距離、徒歩の時間、注意点が出ます。矢印でほかの候補に切り替えられます。</span></li>
-      <li><b>歩いてみる</b><span>下の「歩いてみる」で、街の中を歩く映像が始まります。左上に、次に曲がる交差点と通りの名前が出ます。視点は、斜め上から追う「俯瞰」と、歩く人のすぐ後ろから見る「背後」。</span></li>
-      <li><b>災害の種類と水位</b><span>下のバーで「高潮・洪水・地震・大規模な火事」を切り替えます。「水位」で、想定されている深さまで水を重ねます。</span></li>
+      <li><b>下の面</b><span>最寄りの指定緊急避難場所です。写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定が出ます。矢印でほかの候補に切り替えられます。</span></li>
+      <li><b>歩いてみる</b><span>「歩いてみる」で、街の中を歩く映像が始まります。上に、次に曲がる交差点と通りの名前が出ます。下の線の目盛りは曲がる地点で、色つきの帯がその場所の浸水の深さです。視点は、斜め上から追う「俯瞰」と、歩く人のすぐ後ろから見る「背後」。</span></li>
+      <li><b>災害の種類と水位</b><span>下の面で「高潮・洪水・地震・大規模な火事」を切り替えます。「水位」で、想定されている深さまで水を重ねます。</span></li>
       <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
     </ol>
-    <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右下の方位の印を押すと、北が上に戻ります。</p>
+    <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右上の方位の印を押すと、北が上に戻ります。</p>
     <button class="btn primary" id="tut-close" type="button">閉じる</button>
   </div>`
   $('tut-close').onclick = () => {

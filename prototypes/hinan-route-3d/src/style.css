@@ -45,10 +45,11 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 .place.bridge { font-size: 11px; color: #475569; }
 .place.town { font-size: 13px; color: #334155; letter-spacing: 0.14em; font-weight: 800; }
 /* 方位と使い方 */
-#tools { display: flex; justify-content: flex-end; gap: 8px; pointer-events: none !important; }
-#tools button { pointer-events: auto; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--glass); box-shadow: var(--shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); font-weight: 800; font-size: 15px; color: var(--ink); display: grid; place-items: center; position: relative; }
+#tools { display: flex; flex-direction: column; gap: 8px; pointer-events: none !important; flex: none; }
+#tools button { pointer-events: auto; width: 42px; height: 42px; border-radius: 13px; border: 0; background: #fff; box-shadow: var(--shadow); font-weight: 800; font-size: 15px; color: var(--ink); display: grid; place-items: center; position: relative; }
 #compass svg { width: 26px; height: 26px; }
-#compass span { position: absolute; font-size: 9px; top: 1px; left: 50%; transform: translateX(-50%); color: #dc2626; display: none; }
+#compass span { display: none; }
+#app.walking #tools { position: absolute; right: 0; top: calc(100% + 8px); }
 .notice { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; font-size: 13px; line-height: 1.6; }
 .notice b { display: block; font-size: 14px; }
 #loading { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: #dfe9f1; color: var(--sub); padding: 24px; text-align: center; }
@@ -72,25 +73,18 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 #place span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #place em { font-style: normal; font-weight: 500; font-size: 12px; color: var(--accent); margin-left: 4px; white-space: nowrap; }
 
-/* 左上：歩いている間の道案内 */
-#nav { background: rgba(15, 23, 42, 0.92); color: #fff; border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; width: 300px; max-width: 100%; }
-#nav .next { display: flex; align-items: center; gap: 10px; padding: 10px 14px; background: var(--accent); }
-#nav .next .ic svg { width: 34px; height: 34px; }
-#nav .next b { display: block; font-size: 20px; line-height: 1.15; font-variant-numeric: tabular-nums; }
-#nav .next span { font-size: 13px; line-height: 1.35; display: block; }
-#nav .now { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 7px 14px 6px; }
-#nav .now b { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#nav .now span { font-size: 12px; opacity: 0.8; white-space: nowrap; font-variant-numeric: tabular-nums; }
-#nav .depth { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 6px 14px 8px; border-top: 1px solid rgba(255, 255, 255, 0.14); }
-#nav .depth span { font-size: 12px; opacity: 0.8; }
-#nav .depth b { font-size: 16px; white-space: nowrap; }
-#nav .fig { padding: 0 12px 8px; }
-#nav .fig svg { width: 100%; height: auto; display: block; max-height: 96px; }
-#nav .fig small { display: block; font-size: 10.5px; opacity: 0.75; }
+/* 上：歩いている間の道案内 */
+#nav { background: #111827; color: #fff; border-radius: 22px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35); overflow: hidden; width: 420px; max-width: 100%; }
+#nav .next { display: flex; align-items: center; gap: 14px; padding: 12px 18px 8px; }
+#nav .next .ic svg { width: 44px; height: 44px; stroke-width: 2.8; }
+#nav .next b { display: block; font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+#nav .next span { font-size: 15px; line-height: 1.35; display: block; opacity: 0.88; }
+#nav .now { display: flex; align-items: center; gap: 8px; padding: 6px 18px 10px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+#nav .now b { font-size: 13.5px; font-weight: 600; opacity: 0.85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#nav .tags { display: flex; flex-wrap: wrap; gap: 5px; margin-left: auto; }
+#nav em { font-style: normal; font-size: 12px; font-weight: 700; background: #ffedd5; color: var(--warn); border-radius: 6px; padding: 0 7px; white-space: nowrap; }
 .figbox { background: #f1f5f9; border-radius: 12px; padding: 10px 12px 4px; }
 .figbox svg { width: 100%; height: auto; display: block; max-width: 420px; margin: 0 auto; }
-#nav .tags { display: flex; flex-wrap: wrap; gap: 5px; padding: 0 14px 9px; }
-#nav em { font-style: normal; font-size: 12px; font-weight: 700; background: #ffedd5; color: var(--warn); border-radius: 6px; padding: 0 7px; }
 
 #legend {
   background: var(--glass); border-radius: 12px; padding: 5px 10px; font-size: 11px; line-height: 1.6; display: flex; flex-wrap: wrap; column-gap: 10px;
@@ -99,47 +93,69 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 #legend b { width: 100%; }
 #legend i { display: inline-block; width: 11px; height: 11px; margin-right: 5px; vertical-align: -1px; border-radius: 3px; border: 1px solid rgba(0, 0, 0, 0.15); }
 
-/* 右上：避難場所のカード */
-#card {
-  width: 300px; flex: none; background: var(--glass); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden;
-  backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
-}
-#card .photo { display: block; position: relative; width: 100%; padding: 0; border: 0; background: #cbd5e1; aspect-ratio: 16 / 9; overflow: hidden; }
-#card .photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
-#card .photo span i { font-style: normal; }
-#card .photo span { position: absolute; right: 6px; bottom: 5px; font-size: 10px; color: #fff; background: rgba(15, 23, 42, 0.62); border-radius: 6px; padding: 0 6px; }
-#card .body { padding: 10px 14px 10px; }
-#card .kicker { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--ok); display: flex; align-items: center; gap: 6px; }
-#card .kicker i { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); flex: none; }
-#card h2 { margin: 1px 0 0; font-size: 18px; line-height: 1.3; }
-#card .dist { margin: 2px 0 0; display: flex; align-items: baseline; gap: 8px; }
-#card .dist b { font-size: 24px; line-height: 1.2; font-variant-numeric: tabular-nums; }
-#card .dist span { font-size: 13.5px; font-weight: 600; }
-#card .addr { margin: 6px 0 0; font-size: 12.5px; color: var(--sub); }
-#card .facts { list-style: none; margin: 8px 0 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-#card .facts li { background: var(--bg); border-radius: 10px; padding: 4px 9px; display: flex; flex-direction: column; min-width: 0; }
-#card .facts span { font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#card .facts b { font-size: 13.5px; }
-#card .pager { display: flex; align-items: center; gap: 6px; margin-top: 9px; font-size: 12.5px; color: var(--sub); font-variant-numeric: tabular-nums; }
-#card .pager button { border: 0; background: var(--bg); border-radius: 999px; width: 34px; height: 34px; display: grid; place-items: center; color: var(--ink); }
-#card .pager button svg { width: 16px; height: 16px; }
-#card .pager .txt { width: auto; margin-left: auto; padding: 0 14px; font-size: 13px; font-weight: 700; color: var(--accent); }
-
 /* ---- 下：字幕と操作バー */
 #bottom {
   position: absolute; left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); margin: 0 auto; max-width: 520px; z-index: 5;
   display: flex; flex-direction: column; gap: 8px; pointer-events: none;
 }
 #bottom > * { pointer-events: auto; }
-#cap, #dock { background: var(--glass); border-radius: var(--r); box-shadow: var(--shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+#cap { background: var(--glass); border-radius: var(--r); box-shadow: var(--shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+#dock { background: #fff; border-radius: 24px; box-shadow: 0 8px 28px rgba(15, 23, 42, 0.24); }
 #cap { padding: 11px 16px; }
 #cap .cap { margin: 0; font-size: 16.5px; font-weight: 800; line-height: 1.4; }
 #cap .sub { margin: 2px 0 0; font-size: 12.5px; color: var(--sub); line-height: 1.5; }
 #cap .stepno, .sheet .stepno { margin: 0; font-size: 11.5px; color: var(--accent); font-weight: 700; letter-spacing: 0.08em; }
 #cap .row { margin: 9px 0 1px; }
-#dock { padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+#dock { padding: 14px 16px 16px; display: flex; flex-direction: column; gap: 12px; }
 #dock .row { margin: 0; }
-#dock input[type='range'] { flex: 1; min-width: 0; }
+#dock .dest { display: flex; align-items: center; gap: 12px; min-width: 0; }
+#dock .thumb { width: 64px; height: 64px; flex: none; border: 0; padding: 0; border-radius: 14px; overflow: hidden; background: #cbd5e1; }
+#dock .thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+#dock .txt { min-width: 0; flex: 1; }
+#dock .kicker { margin: 0; font-size: 11.5px; font-weight: 700; color: var(--ok); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#dock h2 { margin: 0; font-size: 19px; line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#dock .txt small { display: block; font-size: 10.5px; color: var(--sub); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#dock .pager { display: flex; align-items: center; gap: 2px; font-size: 12px; color: var(--sub); font-variant-numeric: tabular-nums; flex: none; }
+#dock .pager button { border: 0; background: var(--bg); border-radius: 50%; width: 32px; height: 32px; display: grid; place-items: center; color: var(--ink); }
+#dock .pager button svg { width: 15px; height: 15px; }
+#dock .stats, #dock .hud3 { display: flex; align-items: center; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 8px 0; }
+#dock .stats > div, #dock .hud3 > div { flex: 1; text-align: center; min-width: 0; }
+#dock .stats > div + div, #dock .hud3 > div + div { border-left: 1px solid var(--line); }
+#dock .stats b, #dock .hud3 b { display: block; font-size: 23px; line-height: 1.2; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+#dock .stats b small { font-size: 14px; }
+#dock .stats span, #dock .hud3 span { font-size: 11.5px; color: var(--sub); }
+#dock .stats .d b { color: #1d4ed8; }
+#dock .none b { font-size: 16px; }
+#dock .none p { margin: 4px 0 0; font-size: 12.5px; color: var(--sub); }
+#dock .btn.primary { border-radius: 14px; min-height: 50px; font-size: 16.5px; font-weight: 800; }
+#dock .btn { border-radius: 14px; min-height: 50px; }
+/* 歩いている間 */
+#dock.walking { gap: 10px; padding: 10px 14px 12px; }
+#dock .hud3 { border-top: 0; padding-top: 2px; }
+#dock .hud3 .stop { background: #fee2e2; color: #dc2626; margin-left: 8px; }
+#dock .band { --band: #e2e8f0; display: flex; align-items: center; gap: 10px; width: 100%; border: 0; border-left: 8px solid var(--band); background: color-mix(in srgb, var(--band) 38%, #fff); border-radius: 12px; padding: 8px 10px; text-align: left; }
+#dock .band b { font-size: 22px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#dock .band span { font-size: 12px; line-height: 1.4; flex: 1; min-width: 0; }
+#dock .band em { font-style: normal; font-size: 11.5px; font-weight: 700; color: var(--accent); white-space: nowrap; }
+#dock .fig { background: var(--bg); border-radius: 12px; padding: 8px 10px 2px; }
+#dock .fig svg { width: 100%; height: auto; display: block; max-height: 150px; }
+#dock .fig p { margin: 4px 0 8px; font-size: 12.5px; color: var(--sub); }
+#dock .tline { display: flex; align-items: center; gap: 8px; }
+#dock .tline .icon { width: 40px; height: 40px; }
+#dock .track { position: relative; flex: 1; min-width: 0; height: 40px; }
+#dock .track input { position: absolute; inset: 0; margin: 0; width: 100%; height: 26px; }
+#dock .ticks { position: absolute; left: 8px; right: 8px; top: 0; bottom: 0; pointer-events: none; }
+#dock .ticks i { position: absolute; top: 5px; width: 3px; height: 16px; margin-left: -1.5px; background: #f59e0b; border-radius: 2px; }
+#dock .ticks u { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); font-size: 10px; text-decoration: none; font-style: normal; color: var(--sub); }
+#dock .chipbtn { border: 0; background: var(--bg); border-radius: 9px; padding: 0 10px; min-height: 34px; font-size: 12.5px; font-weight: 700; color: #475569; white-space: nowrap; flex: none; }
+#dock .tlnote { margin: 0; font-size: 11.5px; color: var(--sub); }
+/* はじめての案内 */
+#coach { position: absolute; inset: 0; z-index: 22; }
+#coach .hole { position: absolute; border-radius: 16px; box-shadow: 0 0 0 9999px rgba(15, 23, 42, 0.6); border: 2px solid #fff; pointer-events: none; }
+#coach .tip { position: absolute; left: 14px; right: 14px; max-width: 380px; margin: 0 auto; background: #fff; border-radius: 18px; padding: 14px 16px 12px; box-shadow: 0 12px 40px rgba(15, 23, 42, 0.4); }
+#coach .tip b { font-size: 17px; }
+#coach .tip p { margin: 2px 0 0; font-size: 13.5px; }
+#coach .tip .row { margin: 12px 0 0; justify-content: flex-end; }
 
 .row { display: flex; gap: 8px; align-items: center; margin: 10px 0; }
 .btn {
@@ -245,25 +261,20 @@ output { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-num
 .howto span { display: block; font-size: 13px; color: var(--sub); }
 body.pinning #labels { display: none; }
 
-/* ---- スマートフォン：カードは上に横長で、道案内はその下 */
+/* ---- 広い画面：下の面は左下に寄せる */
+@media (min-width: 721px) {
+  #bottom { left: 16px; right: auto; width: 400px; max-width: none; margin: 0; bottom: 16px; }
+}
+/* ---- スマートフォン */
 @media (max-width: 720px) {
-  #top { flex-direction: column; align-items: stretch; gap: 8px; inset: calc(8px + env(safe-area-inset-top)) 8px auto 8px; }
-  #card { order: -1; width: 100%; display: grid; grid-template-columns: 112px 1fr; }
-  #card .photo { aspect-ratio: auto; height: 100%; min-height: 104px; }
-  #card .photo span { left: 5px; right: auto; font-size: 9px; }
-  #card .body { padding: 8px 12px 8px; min-width: 0; }
-  #card h2 { font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #card .dist b { font-size: 20px; }
-  #card .facts { display: none; }
-  #card .pager { margin-top: 5px; }
-  #card .pager button { width: 32px; height: 32px; }
-  #card.walking { grid-template-columns: 72px 1fr; }
-  #card.walking .photo { min-height: 60px; }
-  #card.walking .kicker, #card.walking .pager, #card.walking .photo span i { display: none; }
-  #left { max-width: 100%; }
+  #top { inset: calc(8px + env(safe-area-inset-top)) 8px auto 8px; }
+  #left { flex: 1; max-width: none; }
   #nav { width: 100%; }
-  #nav .next { padding: 8px 12px; }
-  #nav .next b { font-size: 18px; }
-  #bottom { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); }
+  #nav .next b { font-size: 28px; }
+  #bottom { left: 0; right: 0; bottom: 0; max-width: none; }
+  #cap { margin: 0 8px; }
+  #dock { border-radius: 26px 26px 0 0; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+  #dock.walking { margin: 0 8px calc(8px + env(safe-area-inset-bottom)); border-radius: 22px; padding-bottom: 12px; }
+  #dock h2 { font-size: 18px; }
   #sheet { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-width: 100%; height: 84%; border-radius: 22px 22px 0 0; }
 }
