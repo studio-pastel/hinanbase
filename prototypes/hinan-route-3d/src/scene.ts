@@ -36,7 +36,7 @@ const WALL_TONES = ['#d9d4c8', '#cfc8bb', '#e2ded6', '#bfc3c4', '#c9b8a3', '#d6c
 const HORIZON = '#cfe0ee'
 type ColorKey = 'neutral' | 'flood' | 'surge'
 
-export type CameraMode = 'free' | 'bird' | 'follow' | 'eye'
+export type CameraMode = 'free' | 'bird' | 'follow'
 
 function hash(i: number): number {
   const x = Math.sin(i * 127.1 + 311.7) * 43758.5453
@@ -1087,7 +1087,7 @@ export class Scene3D {
     let d = -heading - g.rotation.y
     d = Math.atan2(Math.sin(d), Math.cos(d))
     g.rotation.y += g.visible ? d * Math.min(1, dt * 8) : d
-    g.visible = this.cameraMode !== 'eye'
+    g.visible = true
     this.avatarOn = true
     // 上空から見るときは小さすぎて見えないので、離れた分だけ大きく描く
     const big = this.cameraMode === 'free' ? Math.max(1, this.camera.position.distanceTo(g.position) / 90) : this.cameraMode === 'bird' ? 4.5 : 1
@@ -1118,12 +1118,10 @@ export class Scene3D {
       this.controls.target.lerp(look, k)
       this.camera.lookAt(this.controls.target)
     } else if (this.cameraMode !== 'free') {
-      const eye = this.cameraMode === 'eye'
       const water = this.waterHeightAt(x, y)
       const head = new THREE.Vector3(x, 1.5, -y)
       let want: THREE.Vector3
-      if (eye) want = new THREE.Vector3(x + fx * 0.1, 1.58, -y + fz * 0.1)
-      else {
+      {
         // 水面より上から見る。後ろに建物があるときは、壁の手前まで寄る
         want = new THREE.Vector3(x - fx * 5.6, Math.max(2.7, water + 1.5), -y - fz * 5.6)
         const dir = want.clone().sub(head)
@@ -1138,7 +1136,7 @@ export class Scene3D {
         const roof = this.camRay.intersectObjects(this.roofList(), false)[0]
         if (roof && roof.point.y > 2.5) want = new THREE.Vector3(x - fx * 10, roof.point.y + 28, -y - fz * 10)
       }
-      const look = eye ? new THREE.Vector3(x + fx * 12, 1.45, -y + fz * 12) : new THREE.Vector3(x + fx * 5, 1.3, -y + fz * 5)
+      const look = new THREE.Vector3(x + fx * 5, 1.3, -y + fz * 5)
       const k = this.snap ? 1 : Math.min(1, dt * 4.5)
       this.snap = false
       this.camera.position.lerp(want, k)

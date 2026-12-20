@@ -321,7 +321,7 @@ function renderCard() {
   if (next) next.onclick = () => select(selected + 1)
 }
 
-const CAMS: [CameraMode, string][] = [['bird', '俯瞰'], ['follow', '背後'], ['eye', '目線']]
+const CAMS: [CameraMode, string][] = [['bird', '俯瞰'], ['follow', '背後']]
 const RATES = [1, 3, 10, 30]
 
 /** 下の操作バー。止まっているときは災害の種類と「歩いてみる」、歩いているときは再生の操作だけ */
@@ -771,7 +771,7 @@ function updateHud(dt: number) {
     depth = `<div class="depth"><span>この地点の想定浸水深${d === null ? '' : `（${depthWords(d)}）`}</span><b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b></div>`
   } else scene.setGauge(null)
   const dHere = depthAt(data, settings.mode, p.x, p.y)
-  const under = !tlActive() && (scene.cameraMode === 'follow' || scene.cameraMode === 'eye') && dHere !== null && dHere * sim.water > scene.eyeHeight
+  const under = !tlActive() && scene.cameraMode === 'follow' && dHere !== null && dHere * sim.water > scene.eyeHeight
   $('app').classList.toggle('underwater', under)
   if (under) tags.unshift('<em class="warn">視点が水面より下です</em>')
   const sec = Math.max(0, sim.dist - simStart(r)) / speed().mps
@@ -1255,7 +1255,7 @@ function openTutorial() {
     <ol class="howto">
       <li><b>場所を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
       <li><b>右上のカード</b><span>最寄りの指定緊急避難場所です。航空写真、距離、徒歩の時間、注意点が出ます。矢印でほかの候補に切り替えられます。</span></li>
-      <li><b>歩いてみる</b><span>下の「歩いてみる」で、街の中を歩く映像が始まります。左上に、次に曲がる交差点と通りの名前が出ます。視点は「俯瞰」「背後」「目線」。</span></li>
+      <li><b>歩いてみる</b><span>下の「歩いてみる」で、街の中を歩く映像が始まります。左上に、次に曲がる交差点と通りの名前が出ます。視点は、斜め上から追う「俯瞰」と、歩く人のすぐ後ろから見る「背後」。</span></li>
       <li><b>災害の種類と水位</b><span>下のバーで「高潮・洪水・地震・大規模な火事」を切り替えます。「水位」で、想定されている深さまで水を重ねます。</span></li>
       <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
