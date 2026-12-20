@@ -52,13 +52,19 @@ def read(name, cols):
 USAGE = {"residential": 1, "commercial": 2, "educational": 3, "public": 4, "industrial": 5}
 FIRE = {"耐火": 1, "準耐火": 2, "準耐火造": 2, "その他": 3, "不明": 0}
 
-rows = read("buildings.parquet", ["geometry", "height", "height_source", "storeysAboveGround", "usage",
+# 2025年版の想定浸水深（tools/extract_risk2025.py の出力）。あれば浸水深はこちらだけを使う
+RISK25 = None
+if (SRC / "risk2025.json").exists():
+    RISK25 = json.loads((SRC / "risk2025.json").read_text())["buildings"]
+n_no25 = 0
+
+rows = read("buildings.parquet", ["gml_id", "geometry", "height", "height_source", "storeysAboveGround", "usage",
                                   "buildingDisasterRiskAttribute", "buildingDetailAttribute"])
 
 buildings = []
 pts, flood_v, surge_v = [], [], []
 river_names = {}
-for g, h, hsrc, st, usage, risk, detail in rows:
+for gid, g, h, hsrc, st, usage, risk, detail in rows:
     # 配布物の geometry は立体の各面を平面に落としたもの。重ね合わせて外形にする
     geom = wkb.loads(bytes(g))
     parts = [q.buffer(0) for q in (geom.geoms if geom.geom_type == "MultiPolygon" else [geom]) if q.area > 0]
@@ -66,6 +72,14 @@ for g, h, hsrc, st, usage, risk, detail in rows:
     polys = list(geom.geoms) if geom.geom_type == "MultiPolygon" else [geom]
     flood = surge = None
     river = None
+    if RISK25 is not None:
+        # 版を混ぜない。2025年版に無い建物は null（未確認）のまま
+        r25 = RISK25.get(gid)
+        if r25 is None:
+            n_no25 += 1
+        else:
+            flood, river, surge = r25["flood"], r25["river"], r25["surge"]
+        risk = None
     for r in json.loads(risk) if risk else []:
         d = r.get("depth")
         if d is None:
@@ -114,6 +128,8 @@ pts = np.array(pts)
 flood_v = np.array(flood_v)
 surge_v = np.array(surge_v)
 tree = cKDTree(pts)
+if RISK25 is not None:
+    print("2025年版の浸水深を使用。2025年版に無い建物（浸水深は null）", n_no25)
 print("建物", len(buildings), "浸水深あり(洪水)", sum(1 for b in buildings if b[1] is not None),
       "(高潮)", sum(1 for b in buildings if b[2] is not None))
 
@@ -335,9 +351,12 @@ meta = {
     "roadClasses": CLS,
     "rivers": sorted(river_names, key=river_names.get, reverse=True),
     "sources": [
-        {"what": "建物の形・高さ・想定浸水深（洪水は想定最大規模、高潮は東京都高潮浸水想定）",
+        {"what": "建物の形・高さ" + ("" if RISK25 is not None else "・想定浸水深（洪水は想定最大規模、高潮は東京都高潮浸水想定 平成30年3月）"),
          "name": "3D都市モデル（Project PLATEAU）東京都中央区 2023年度", "by": "国土交通省",
          "license": "CC BY 4.0", "via": "plateau-bridge (Yodo Labs) の配布物を加工"},
+        *([{"what": "想定浸水深（洪水は都管理河川の想定最大規模、高潮は東京都高潮浸水想定区域図 令和6年12月19日）",
+            "name": "3D都市モデル（Project PLATEAU）東京都中央区 2025年度", "by": "国土交通省",
+            "license": "CC BY 4.0", "via": "建築物モデルの属性を建物IDで対応づけ"}] if RISK25 is not None else []),
         {"what": "指定緊急避難場所", "name": "指定緊急避難場所データ（2023年12月13日公開分）", "by": "国土地理院",
          "license": "国土地理院コンテンツ利用規約", "via": "mghs15/skhb-20231213-data を加工"},
         {"what": "道路・橋・水域", "name": "Overture Maps 2026-12-16.0（OpenStreetMap 由来）",
