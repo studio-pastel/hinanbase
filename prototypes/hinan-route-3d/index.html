@@ -3,36 +3,45 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#12355b" />
+    <meta name="theme-color" content="#0f172a" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="icon" href="./icon.svg" type="image/svg+xml" />
     <title>ひなんルート3D（試作）</title>
-    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。町名を選び、見たいものを選ぶと3Dアニメーションが始まる。、洪水・高潮・地震・大規模な火事に対応する指定緊急避難場所までの経路、徒歩時間、経路沿いの想定浸水深、橋や階段を示す。PLATEAUの3D建物の中を歩くアニメーションと、想定浸水深の水面表示、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
+    <meta name="claude:search" content="東京都中央区を対象にした避難経路アプリの試作。自宅の場所を選ぶと、最寄りの指定緊急避難場所が航空写真つきのカードで示され、3Dの街の中を歩く映像で道のりを確かめられる。通りと交差点の名前による道案内、徒歩時間、経路沿いの想定浸水深、橋や階段、洪水・高潮の水位表示、地震直後の行動チェックリストがある。防災、ハザードマップ、避難シミュレーション。" />
   </head>
   <body>
     <div id="app">
       <header id="banner">
         <strong>災害時は、自治体の公式情報に従ってください。</strong>
-        <span>これは平常時に避難を考えるための試作です。</span>
-        <button id="help" type="button" aria-label="使い方">？ 使い方</button>
+        <span>平常時に避難を考えるための試作です</span>
+        <button id="help" type="button">使い方</button>
       </header>
       <main>
-        <section id="view">
-          <canvas id="canvas"></canvas>
-          <div id="labels"></div>
-          <div id="hud" hidden></div>
-          <div id="legend"></div>
-          <div id="toast" hidden></div>
-          <div id="story" hidden></div>
-          <div id="loading">データを読み込んでいます…</div>
-        </section>
-        <section id="panel">
-          <nav id="tabs" role="tablist">
-            <button role="tab" data-tab="route" aria-selected="true">ルート</button>
-            <button role="tab" data-tab="sim">3Dで歩く</button>
-            <button role="tab" data-tab="guide">地震直後</button>
-            <button role="tab" data-tab="about">データ</button>
-          </nav>
+        <canvas id="canvas"></canvas>
+        <div id="labels"></div>
+        <div id="top">
+          <div id="left">
+            <button id="place" type="button" hidden></button>
+            <div id="nav" hidden></div>
+            <div id="legend" hidden></div>
+          </div>
+          <aside id="card" hidden></aside>
+        </div>
+        <div id="toast" hidden></div>
+        <div id="bottom">
+          <div id="cap" hidden></div>
+          <div id="dock" hidden></div>
+        </div>
+        <section id="sheet" hidden aria-label="くわしい情報">
+          <header>
+            <nav id="tabs" role="tablist">
+              <button role="tab" data-tab="route" aria-selected="true">経路</button>
+              <button role="tab" data-tab="sim">浸水</button>
+              <button role="tab" data-tab="guide">地震直後</button>
+              <button role="tab" data-tab="about">データ</button>
+            </nav>
+            <button id="sheet-close" type="button" aria-label="閉じる"></button>
+          </header>
           <div id="tab-route" class="tab"></div>
           <div id="tab-sim" class="tab" hidden></div>
           <div id="tab-guide" class="tab" hidden></div>
@@ -40,6 +49,7 @@
         </section>
         <div id="onboard" hidden></div>
         <div id="tutorial" hidden></div>
+        <div id="loading">データを読み込んでいます…</div>
       </main>
     </div>
     <script type="module" src="/src/main.ts"></script>

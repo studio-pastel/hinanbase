@@ -22,6 +22,9 @@ export interface Graph {
   adj: Int32Array[] // ノードごとの接続エッジ番号
   classes: string[]
   cell: Map<number, number[]> // ノードの空間インデックス
+  /** 向きつきエッジ（番号×2＋向き）ごとの、入るときの向きと出るときの向き(rad) */
+  hin: Float32Array
+  hout: Float32Array
 }
 
 const CELL = 60
@@ -44,7 +47,39 @@ export function buildGraph(roads: Roads, classes: string[]): Graph {
     if (a) a.push(i)
     else cell.set(k, [i])
   })
-  return { roads, adj: lists.map((l) => Int32Array.from(l)), classes, cell }
+  const hin = new Float32Array(roads.edges.length * 2)
+  const hout = new Float32Array(roads.edges.length * 2)
+  // 端から2mほど先の点への向き。ごく短い折れに引きずられないようにする
+  const dir = (pts: [number, number][]) => {
+    const a = pts[0]
+    let b = pts[pts.length - 1]
+    for (let i = 1; i < pts.length; i++) {
+      if (Math.hypot(pts[i][0] - a[0], pts[i][1] - a[1]) > 2) {
+        b = pts[i]
+        break
+      }
+    }
+    return Math.atan2(b[0] - a[0], b[1] - a[1])
+  }
+  roads.edges.forEach((e, i) => {
+    const pts: [number, number][] = [roads.nodes[e[0]]]
+    for (let k = 0; k < e[10].length; k += 2) pts.push([e[10][k], e[10][k + 1]])
+    pts.push(roads.nodes[e[1]])
+    const rev = pts.slice().reverse()
+    hin[i * 2] = dir(pts)
+    hout[i * 2] = dir(rev) + Math.PI
+    hin[i * 2 + 1] = dir(rev)
+    hout[i * 2 + 1] = dir(pts) + Math.PI
+  })
+  return { roads, adj: lists.map((l) => Int32Array.from(l)), classes, cell, hin, hout }
+}
+
+/** 曲がるたびに足す重み(m相当)。25度未満は直進とみなす */
+const TURN = 10
+function turnCost(from: number, to: number): number {
+  let t = Math.abs(to - from) % (Math.PI * 2)
+  if (t > Math.PI) t = Math.PI * 2 - t
+  return t < 0.44 ? 0 : TURN * (0.4 + t / (Math.PI / 2))
 }
 
 export function nearestNode(g: Graph, x: number, y: number, maxDist = 400): { node: number; dist: number } | null {
@@ -86,8 +121,9 @@ export function edgeCost(g: Graph, e: EdgeRow, mode: Mode, kind: RouteKind, hh: 
   const len = e[2]
   const steps = g.classes[e[3]] === CLS_STEPS
   if (steps && hh.avoidSteps) return len * 200
-  if (kind === 'shortest') return len
-  let f = 1
+  // 階段（歩道橋など）は、同じ長さの平らな道より遠回りとして数える
+  let f = steps ? 3 : 1
+  if (kind === 'shortest') return len * f
   const water = mode === 'flood' || mode === 'surge'
   if (water) {
     const d = edgeDepth(e, mode)
@@ -98,7 +134,6 @@ export function edgeCost(g: Graph, e: EdgeRow, mode: Mode, kind: RouteKind, hh: 
     if (e[5]) f += 2
     if (THIN_CLASSES.has(g.classes[e[3]])) f += 0.6
   }
-  if (steps) f += 0.3
   return len * f
 }
 
@@ -147,32 +182,49 @@ class Heap {
 }
 
 export interface Tree {
+  /** 向きつきエッジごとの、そこを通り終えるまでの重み */
   cost: Float64Array
-  prevEdge: Int32Array
+  /** 向きつきエッジごとの、1つ前の向きつきエッジ。出発点から出るエッジは -1 */
+  prev: Int32Array
+  /** ノードごとの、最も軽い重みで着ける向きつきエッジ。届かなければ -1 */
+  into: Int32Array
 }
 
+/**
+ * 出発ノードからの経路を求める。曲がる回数にも重みを付けるため、ノードではなく「向きつきエッジ」を単位にする。
+ * こうしないと、歩道と横断歩道の細かい区間をジグザグにたどる経路が「最短」として選ばれる。
+ */
 export function dijkstra(g: Graph, start: number, mode: Mode, kind: RouteKind, hh: Household): Tree {
-  const n = g.roads.nodes.length
-  const cost = new Float64Array(n).fill(Infinity)
-  const prevEdge = new Int32Array(n).fill(-1)
+  const ne = g.roads.edges.length * 2
+  const cost = new Float64Array(ne).fill(Infinity)
+  const prev = new Int32Array(ne).fill(-1)
+  const into = new Int32Array(g.roads.nodes.length).fill(-1)
   const h = new Heap()
-  cost[start] = 0
-  h.push(0, start)
+  for (const ei of g.adj[start]) {
+    const e = g.roads.edges[ei]
+    const k = ei * 2 + (e[0] === start ? 0 : 1)
+    cost[k] = edgeCost(g, e, mode, kind, hh)
+    h.push(cost[k], k)
+  }
   while (h.size) {
-    const [c, u] = h.pop()
-    if (c > cost[u]) continue
-    for (const ei of g.adj[u]) {
-      const e = g.roads.edges[ei]
-      const v = e[0] === u ? e[1] : e[0]
-      const nc = c + edgeCost(g, e, mode, kind, hh)
-      if (nc < cost[v]) {
-        cost[v] = nc
-        prevEdge[v] = ei
-        h.push(nc, v)
+    const [c, k] = h.pop()
+    if (c > cost[k]) continue
+    const e = g.roads.edges[k >> 1]
+    const v = k & 1 ? e[0] : e[1]
+    if (into[v] < 0) into[v] = k
+    for (const ej of g.adj[v]) {
+      if (ej === k >> 1) continue
+      const f = g.roads.edges[ej]
+      const k2 = ej * 2 + (f[0] === v ? 0 : 1)
+      const nc = c + edgeCost(g, f, mode, kind, hh) + turnCost(g.hout[k], g.hin[k2])
+      if (nc < cost[k2]) {
+        cost[k2] = nc
+        prev[k2] = k
+        h.push(nc, k2)
       }
     }
   }
-  return { cost, prevEdge }
+  return { cost, prev, into }
 }
 
 /** 経路上の1区間（道路の1エッジ、または自宅・避難場所と道路をつなぐ直線） */
@@ -265,18 +317,17 @@ export interface Home {
 }
 
 function buildRoute(g: Graph, tree: Tree, home: Home, start: { node: number; dist: number }, sh: Shelter, mode: Mode, kind: RouteKind): Route | null {
-  if (!isFinite(tree.cost[sh.node])) return null
   const chain: { e: EdgeRow; from: number }[] = []
-  let u = sh.node
-  while (u !== start.node) {
-    const ei = tree.prevEdge[u]
-    if (ei < 0) return null
-    const e = g.roads.edges[ei]
-    const from = e[0] === u ? e[1] : e[0]
-    chain.push({ e, from })
-    u = from
+  if (sh.node !== start.node) {
+    let k = tree.into[sh.node]
+    if (k < 0) return null
+    while (k >= 0) {
+      const e = g.roads.edges[k >> 1]
+      chain.push({ e, from: k & 1 ? e[1] : e[0] })
+      k = tree.prev[k]
+    }
+    chain.reverse()
   }
-  chain.reverse()
   const legs: Leg[] = []
   const sn = g.roads.nodes[start.node]
   if (start.dist > 0.5) legs.push({ pts: [[home.x, home.y], sn], len: start.dist, edge: null })
@@ -323,30 +374,84 @@ export interface Polyline {
   pts: [number, number][]
   dist: number[]
   legIndex: number[]
+  /** 区間ごとの、終わりまでの道のり */
+  legEnd: number[]
   total: number
 }
 
+/** 歩く線をなめらかにするときの許容ずれ(m)。歩道の数mの折れや、らせん階段の輪をならす */
+const SMOOTH = 2.5
+
 export function toPolyline(route: Route): Polyline {
-  const pts: [number, number][] = []
-  const dist: number[] = []
-  const legIndex: number[] = []
+  const raw: [number, number][] = []
+  const rd: number[] = []
+  const rl: number[] = []
+  const keep: boolean[] = []
+  const legEnd: number[] = []
   let d = 0
   route.legs.forEach((leg, li) => {
     leg.pts.forEach((p, i) => {
-      if (pts.length && i === 0) {
-        legIndex[legIndex.length - 1] = li
+      if (raw.length && i === 0) {
+        rl[rl.length - 1] = li
+        // 道路データの外の区間（自宅・避難場所の敷地内）との境目は動かさない
+        if (!leg.edge || !route.legs[li - 1].edge) keep[keep.length - 1] = true
         return
       }
-      if (pts.length) {
-        const q = pts[pts.length - 1]
+      if (raw.length) {
+        const q = raw[raw.length - 1]
         d += Math.hypot(p[0] - q[0], p[1] - q[1])
       }
-      pts.push(p)
-      dist.push(d)
-      legIndex.push(li)
+      raw.push(p)
+      rd.push(d)
+      rl.push(li)
+      keep.push(false)
     })
+    legEnd.push(d)
   })
-  return { pts, dist, legIndex, total: d }
+  if (raw.length) keep[0] = keep[raw.length - 1] = true
+  // Douglas-Peucker。距離は元の道のりのまま持つので、時間と残り距離は変わらない
+  const mark = (a: number, b: number) => {
+    let far = -1
+    let fd = SMOOTH
+    const [ax, ay] = raw[a]
+    const [bx, by] = raw[b]
+    const len = Math.hypot(bx - ax, by - ay)
+    for (let i = a + 1; i < b; i++) {
+      const [px, py] = raw[i]
+      let dd: number
+      if (len < 1e-6) dd = Math.hypot(px - ax, py - ay)
+      else {
+        const t = Math.max(0, Math.min(1, ((px - ax) * (bx - ax) + (py - ay) * (by - ay)) / (len * len)))
+        dd = Math.hypot(px - ax - (bx - ax) * t, py - ay - (by - ay) * t)
+      }
+      if (dd > fd) {
+        fd = dd
+        far = i
+      }
+    }
+    if (far >= 0) {
+      keep[far] = true
+      mark(a, far)
+      mark(far, b)
+    }
+  }
+  let last = 0
+  for (let i = 1; i < raw.length; i++) {
+    if (keep[i]) {
+      mark(last, i)
+      last = i
+    }
+  }
+  const pts: [number, number][] = []
+  const dist: number[] = []
+  const legIndex: number[] = []
+  raw.forEach((p, i) => {
+    if (!keep[i]) return
+    pts.push(p)
+    dist.push(rd[i])
+    legIndex.push(rl[i])
+  })
+  return { pts, dist, legIndex, legEnd, total: d }
 }
 
 export function pointAt(pl: Polyline, d: number): { x: number; y: number; heading: number; leg: number } {
@@ -366,7 +471,7 @@ export function pointAt(pl: Polyline, d: number): { x: number; y: number; headin
     x: a[0] + (b[0] - a[0]) * t,
     y: a[1] + (b[1] - a[1]) * t,
     heading: Math.atan2(b[0] - a[0], b[1] - a[1]),
-    leg: pl.legIndex[lo],
+    leg: Math.max(0, pl.legEnd.findIndex((e) => e > d + 1e-9) < 0 ? pl.legEnd.length - 1 : pl.legEnd.findIndex((e) => e > d + 1e-9)),
   }
 }
 

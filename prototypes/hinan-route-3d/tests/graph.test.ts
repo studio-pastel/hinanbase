@@ -88,3 +88,22 @@ describe('同梱データ', () => {
     for (const c of p.candidates) expect(c.shortest.summary.stepsLen).toBe(0)
   })
 })
+
+describe('曲がりの少ない経路', () => {
+  // 0 →(100m 直進)→ 3 と、0 → 1 → 2 → 3 のジグザグ（合計 98m）。短いジグザグより直進を選ぶ
+  const nodes: [number, number][] = [[0, 0], [30, 20], [60, -15], [100, 0], [-50, 0]]
+  const E = (a: number, b: number, len: number): import('../src/types').EdgeRow => [a, b, len, 0, 0, 0, null, null, null, 0, []]
+  const g2 = buildGraph({ nodes, names: [null], edges: [E(4, 0, 50), E(0, 3, 100), E(0, 1, 36), E(1, 2, 46), E(2, 3, 16)] }, ['residential'])
+  it('わずかに短いジグザグより、まっすぐな道を選ぶ', () => {
+    const sh = { name: 'S', addr: '', muni: '', x: 100, y: 0, node: 3, nodeDist: 0, kinds: ['quake'], note: null }
+    const p = plan(g2, [sh], { x: -50, y: 0 }, 'quake', { avoidSteps: false })!
+    expect(p.candidates[0].shortest.length).toBeCloseTo(150)
+  })
+  it('歩く線は数mの折れをならすが、道のりの長さは変えない', () => {
+    const g3 = buildGraph({ nodes: [[0, 0], [100, 0]], names: [null], edges: [[0, 1, 104, 0, 0, 0, null, null, null, 0, [50, 2, 52, -2]]] }, ['residential'])
+    const sh = { name: 'S', addr: '', muni: '', x: 100, y: 0, node: 1, nodeDist: 0, kinds: ['quake'], note: null }
+    const line = toPolyline(plan(g3, [sh], { x: 0, y: 0 }, 'quake', { avoidSteps: false })!.candidates[0].shortest)
+    expect(line.pts.length).toBe(2)
+    expect(line.total).toBeGreaterThan(100)
+  })
+})

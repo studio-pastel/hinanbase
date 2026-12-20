@@ -36,7 +36,7 @@ const WALL_TONES = ['#d9d4c8', '#cfc8bb', '#e2ded6', '#bfc3c4', '#c9b8a3', '#d6c
 const HORIZON = '#cfe0ee'
 type ColorKey = 'neutral' | 'flood' | 'surge'
 
-export type CameraMode = 'free' | 'follow' | 'eye'
+export type CameraMode = 'free' | 'bird' | 'follow' | 'eye'
 
 function hash(i: number): number {
   const x = Math.sin(i * 127.1 + 311.7) * 43758.5453
@@ -79,6 +79,24 @@ export class Scene3D {
   private human = new Human()
   private labels: { el: HTMLElement; pos: THREE.Vector3 }[] = []
   cameraMode: CameraMode = 'free'
+  /** 上から街を見わたす視点か（自由に動かす視点と、斜め上から追う視点） */
+  private get overview() {
+    return this.cameraMode === 'free' || this.cameraMode === 'bird'
+  }
+  private signs: { el: HTMLElement; pos: THREE.Vector3 }[] = []
+  private birdBearing: number | null = null
+  private puck = (() => {
+    const g = new THREE.Group()
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(10, 48), new THREE.MeshBasicMaterial({ color: '#2563eb', transparent: true, opacity: 0.28, depthTest: false }))
+    const ring = new THREE.Mesh(new THREE.RingGeometry(10, 12, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.95, depthTest: false }))
+    for (const m of [disc, ring]) {
+      m.rotation.x = -Math.PI / 2
+      m.renderOrder = 8
+      g.add(m)
+    }
+    g.visible = false
+    return g
+  })()
   private hasHome = false
   private mode: Mode = 'flood'
   private needsRender = true
@@ -121,7 +139,7 @@ export class Scene3D {
     this.homeMarker.visible = false
     this.scene.add(this.homeMarker)
     this.human.group.visible = false
-    this.scene.add(this.human.group)
+    this.scene.add(this.human.group, this.puck)
     this.resize()
     window.addEventListener('resize', () => this.resize())
   }
@@ -821,13 +839,13 @@ export class Scene3D {
   setHome(x: number, y: number) {
     this.homeMarker.position.set(x, 0, -y)
     this.hasHome = true
-    this.homeMarker.visible = this.cameraMode === 'free'
+    this.homeMarker.visible = this.overview
     this.needsRender = true
   }
 
   /** 自宅の印を一時的に隠す（人と標尺を近くで見せるとき） */
   showHome(on: boolean) {
-    this.homeMarker.visible = on && this.hasHome && this.cameraMode === 'free'
+    this.homeMarker.visible = on && this.hasHome && this.overview
     this.needsRender = true
   }
 
@@ -854,6 +872,20 @@ export class Scene3D {
         this.labels.push({ el, pos: new THREE.Vector3(s.x, 96, -s.y) })
       }
     }
+    this.needsRender = true
+  }
+
+  /** 通りと交差点の名前を、その場所に重ねて出す */
+  setSigns(list: { x: number; y: number; text: string; kind: 'signal' | 'street' }[]) {
+    for (const l of this.signs) l.el.remove()
+    this.signs = list.map((s) => {
+      const el = document.createElement('div')
+      el.className = `sign ${s.kind}`
+      el.textContent = s.text
+      el.style.display = 'none'
+      this.labelLayer.appendChild(el)
+      return { el, pos: new THREE.Vector3(s.x, s.kind === 'signal' ? 7 : 0.5, -s.y) }
+    })
     this.needsRender = true
   }
 
@@ -906,7 +938,7 @@ export class Scene3D {
     const ghost = new THREE.Mesh(geo, this.routeMat)
     ghost.renderOrder = 9
     ghost.frustumCulled = false
-    ghost.visible = this.cameraMode === 'free'
+    ghost.visible = this.overview
     this.routeGroup.add(m, ghost)
     this.applyRouteWidth()
   }
@@ -918,7 +950,7 @@ export class Scene3D {
   private applyRouteWidth() {
     const m = this.routeGroup.children[0] as THREE.Mesh | undefined
     if (!m) return
-    const walk = this.cameraMode !== 'free'
+    const walk = !this.overview
     const hw = walk ? 0.28 : 2.6
     const y = walk ? 0.11 : 0.35
     const p = m.geometry.getAttribute('position') as THREE.BufferAttribute
@@ -1000,17 +1032,34 @@ export class Scene3D {
     g.visible = this.cameraMode !== 'eye'
     this.avatarOn = true
     // 上空から見るときは小さすぎて見えないので、離れた分だけ大きく描く
-    const big = this.cameraMode === 'free' ? Math.max(1, this.camera.position.distanceTo(g.position) / 90) : 1
+    const big = this.cameraMode === 'free' ? Math.max(1, this.camera.position.distanceTo(g.position) / 90) : this.cameraMode === 'bird' ? 4.5 : 1
     g.scale.setScalar(big)
     this.human.update(dt, moving, pace)
     const h = -g.rotation.y
     const fx = Math.sin(h), fz = -Math.cos(h)
     // 標尺は進む向きの右側に立てる
-    this.gauge.visible = this.gaugeOn
+    this.gauge.visible = this.gaugeOn && this.cameraMode !== 'bird'
     this.gauge.position.set(x - fz * 0.75 + fx * 0.3, 0, -y + fx * 0.75 + fz * 0.3)
     this.gauge.rotation.y = g.rotation.y
     this.gauge.scale.setScalar(big)
-    if (this.cameraMode !== 'free') {
+    // 斜め上から追うときは、足もとに丸い印を置いて見失わないようにする
+    this.puck.visible = this.cameraMode === 'bird'
+    this.puck.position.set(x, 0.5, -y)
+    if (this.cameraMode === 'bird') {
+      // 斜め上から追う。進む向きにはゆっくり合わせ、曲がり角で視界が振り回されないようにする
+      if (this.birdBearing === null || this.snap) this.birdBearing = h
+      let db = h - this.birdBearing
+      db = Math.atan2(Math.sin(db), Math.cos(db))
+      this.birdBearing += db * Math.min(1, dt * 0.9)
+      const bx = Math.sin(this.birdBearing), bz = -Math.cos(this.birdBearing)
+      const want = new THREE.Vector3(x - bx * 150, 165, -y - bz * 150)
+      const look = new THREE.Vector3(x + bx * 35, 0, -y + bz * 35)
+      const k = this.snap ? 1 : Math.min(1, dt * 3.5)
+      this.snap = false
+      this.camera.position.lerp(want, k)
+      this.controls.target.lerp(look, k)
+      this.camera.lookAt(this.controls.target)
+    } else if (this.cameraMode !== 'free') {
       const eye = this.cameraMode === 'eye'
       const water = this.waterHeightAt(x, y)
       const head = new THREE.Vector3(x, 1.5, -y)
@@ -1086,12 +1135,12 @@ export class Scene3D {
     this.fly?.done()
     this.fly = null
     this.controls.enabled = m === 'free'
-    this.homeMarker.visible = m === 'free' && this.hasHome
-    this.markerGroup.visible = m === 'free'
-    this.roadMesh.visible = m !== 'free'
-    if (this.routeGroup.children[1]) this.routeGroup.children[1].visible = m === 'free'
+    this.homeMarker.visible = this.overview && this.hasHome
+    this.markerGroup.visible = this.overview
+    this.roadMesh.visible = !this.overview
+    if (this.routeGroup.children[1]) this.routeGroup.children[1].visible = this.overview
     this.applyRouteWidth()
-    if (m !== 'free' && was === 'free') this.snap = true
+    if (m !== 'free' && (was === 'free' || m === 'bird' || was === 'bird')) this.snap = true
     if (m === 'free' && was !== 'free' && this.avatarOn) {
       // 歩く視点から戻るときは、歩いている人の上空へ引く
       const a = this.human.group.position
@@ -1105,6 +1154,7 @@ export class Scene3D {
   private avatarOn = false
 
   hideAvatar() {
+    this.puck.visible = false
     this.avatarOn = false
     this.human.group.visible = false
     this.gauge.visible = false
@@ -1165,9 +1215,25 @@ export class Scene3D {
     const r = this.canvas.getBoundingClientRect()
     for (const l of this.labels) {
       const p = l.pos.clone().project(this.camera)
-      const show = this.cameraMode === 'free' && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1
+      const show = this.overview && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1
       l.el.style.display = show ? '' : 'none'
       if (show) l.el.style.transform = `translate(-50%,-100%) translate(${((p.x + 1) / 2) * r.width}px,${((1 - p.y) / 2) * r.height}px)`
+    }
+    // 通りと交差点の名前。近くのものだけ出す
+    const reach = this.cameraMode === 'free' ? Math.max(500, cd * 1.6) : this.cameraMode === 'bird' ? 520 : 130
+    const shown: [number, number][] = []
+    for (const l of this.signs) {
+      const p = l.pos.clone().project(this.camera)
+      let show = p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05 && this.camera.position.distanceTo(l.pos) < reach
+      const sx = ((p.x + 1) / 2) * r.width
+      const sy = ((1 - p.y) / 2) * r.height
+      // 名前どうしが重なるときは、先に置いたもの（交差点の名前が先）を残す
+      if (show && shown.some((q) => Math.abs(q[0] - sx) < 84 && Math.abs(q[1] - sy) < 20)) show = false
+      l.el.style.display = show ? '' : 'none'
+      if (show) {
+        shown.push([sx, sy])
+        l.el.style.transform = `translate(-50%,-50%) translate(${sx}px,${sy}px)`
+      }
     }
   }
 }

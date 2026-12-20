@@ -34,7 +34,15 @@ export async function loadData(): Promise<AppData> {
   } catch {
     lod2 = null
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2 }
+  // 交差点の名前は無くても動かす
+  let signals: AppData['signals'] = []
+  try {
+    const r = await fetch('./data/places.json')
+    if (r.ok) signals = (await r.json()).signals
+  } catch {
+    signals = []
+  }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

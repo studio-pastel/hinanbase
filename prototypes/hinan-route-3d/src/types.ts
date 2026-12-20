@@ -60,6 +60,8 @@ export interface AppData {
   towns: Town[]
   /** 外壁写真つきの建物（PLATEAU LOD2）。同梱されていないときは null */
   lod2: Lod2 | null
+  /** 名前のある交差点（信号機の名前）。[x, y, 名前] */
+  signals: [number, number, string][]
 }
 
 export interface Lod2 {

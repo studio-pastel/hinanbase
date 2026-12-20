@@ -161,6 +161,29 @@ for name, vals in (("flood", flood_v), ("surge", surge_v)):
     (OUT / f"depth_{name}.json").write_text(json.dumps(a.tolist(), separators=(",", ":")))
     print("グリッド", name, nx, ny, "値あり", int((a != 65535).sum()))
 
+# ---------------------------------------------------------------- 交差点の名前
+# 信号機に付いている名前（交差点名）。同じ名前で近いものは1か所にまとめる。無ければ空のまま
+signals = []
+if (SRC / "infra.parquet").exists():
+    groups = []
+    for cls, names, g in read("infra.parquet", ["class", "names", "geometry"]):
+        nm = (names or {}).get("primary")
+        if cls != "traffic_signals" or not nm:
+            continue
+        pt = wkb.loads(bytes(g))
+        if pt.geom_type != "Point":
+            continue
+        x, y = to_xy(pt.x, pt.y)
+        for grp in groups:
+            if grp[0] == nm and math.hypot(grp[1] / grp[3] - x, grp[2] / grp[3] - y) < 70:
+                grp[1] += x; grp[2] += y; grp[3] += 1
+                break
+        else:
+            groups.append([nm, x, y, 1])
+    signals = [[round(gx_ / k, 1), round(gy_ / k, 1), nm] for nm, gx_, gy_, k in groups]
+    print("名前のある交差点", len(signals))
+(OUT / "places.json").write_text(json.dumps({"signals": signals}, ensure_ascii=False, separators=(",", ":")))
+
 # ---------------------------------------------------------------- 道路
 WALK_EXCLUDE = {"motorway", "trunk_link", "motorway_link"}
 CLS = ["primary", "secondary", "tertiary", "residential", "unclassified", "living_street",
