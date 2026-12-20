@@ -9,7 +9,8 @@ import { formatSpan, limitHours, Timeline } from './timeline'
 import { FIGURES, figureWords, figuresSvg } from './figures'
 import type { TimelineData } from './timeline'
 import { MODE_LABEL } from './types'
-import type { AppData, Mode, Town } from './types'
+import amenityDefs from '../../../config/amenity-defs.json'
+import type { AppData, Mode, Shelter, Town } from './types'
 import { buildNav, nextStep, stepText, streetName } from './nav'
 import type { Nav } from './nav'
 
@@ -69,6 +70,32 @@ const settings: Settings = {
   ...JSON.parse(localStorage.getItem(KEY) ?? '{}'),
 }
 const save = () => localStorage.setItem(KEY, JSON.stringify(settings))
+
+/** 災害の種類の切り替えに出す、ふだんの言葉。指定緊急避難場所の区分（洪水・高潮…）は MODE_LABEL */
+const MODE_TAB: Record<Mode, string> = { flood: '大雨', surge: '台風', quake: '地震', fire: '火事' }
+const MODE_HINT: Record<Mode, string> = {
+  flood: '大雨で川があふれる想定（洪水）',
+  surge: '台風で海面が上がる想定（高潮）',
+  quake: '揺れのあとに逃げる場所。津波・倒壊・火災の想定は、この地図に入っていません',
+  fire: '大規模な火事のときに逃げる場所。延焼の想定は、この地図に入っていません',
+}
+const KIND_LABEL: Record<string, string> = { flood: '洪水', surge: '高潮', quake: '地震', fire: '大規模な火事', tsunami: '津波', inland: '内水氾濫' }
+
+/** 家族の構成から、歩く速さと階段の扱いを決める（「くわしく」で変えられる） */
+function applyHousehold() {
+  const slow = settings.members.some((k) => k === 'infant' || k === 'elder' || k === 'wheelchair')
+  settings.speed = slow ? 'slow' : 'evac'
+  settings.avoidSteps = settings.members.some((k) => k === 'infant' || k === 'wheelchair')
+}
+function householdNote(): string {
+  const sp = SPEEDS.find((x) => x.id === settings.speed) ?? SPEEDS[0]
+  return `歩く速さ：${sp.label}／階段：${settings.avoidSteps ? '避ける' : '通る'}`
+}
+
+/** 避難場所について、データから分かること */
+function shelterKinds(sh: Shelter): string {
+  return sh.kinds.map((k) => KIND_LABEL[k] ?? k).join('・')
+}
 
 let data: AppData
 let graph: Graph
@@ -348,7 +375,9 @@ function renderDock() {
     const waterMode = settings.mode === 'flood' || settings.mode === 'surge'
     const third = waterMode
       ? `<div class="d"><b>${r.summary.depthMax === null ? '<small>データなし</small>' : `${r.summary.depthMax.toFixed(1)}m`}</b><span>経路の最大浸水</span></div>`
-      : `<div><b>${r.summary.bridges ? `${r.summary.bridges}か所` : 'なし'}</b><span>橋</span></div>`
+      : settings.mode === 'quake'
+        ? `<div><b><small>${c.shelter.kinds.includes('tsunami') ? '登録あり' : '登録なし'}</small></b><span>津波の指定</span></div>`
+        : `<div><b>${r.summary.bridges ? `${r.summary.bridges}か所` : 'なし'}</b><span>橋</span></div>`
     dest = `
     <div class="dest">
       <button class="thumb" id="dk-photo" type="button" aria-label="${esc(c.shelter.name)} をくわしく見る"><img src="./shelters/${ext ? esc(ext.file) : `${idx}.jpg`}" alt="${esc(c.shelter.name)} ${ext ? 'の外観写真' : '付近の航空写真'}" /></button>
@@ -363,11 +392,13 @@ function renderDock() {
       <div><b>${m(r.length)}</b><span>道のり</span></div>
       <div><b>約${formatMinutes(r.length, speed().mps)}</b><span>徒歩</span></div>
       ${third}
-    </div>`
+    </div>
+    <button class="facts" id="dk-facts" type="button"><span><b>逃げられる災害</b>${esc(shelterKinds(c.shelter))}</span><span><b>トイレ・冷暖房・電源など</b>未確認</span><em>くわしく</em></button>`
   }
   el.innerHTML = `
     <div class="seg modes" role="group" aria-label="災害の種類">${(Object.keys(MODE_LABEL) as Mode[])
-      .map((k) => `<button data-mode="${k}" aria-pressed="${settings.mode === k}" type="button">${MODE_LABEL[k]}</button>`).join('')}</div>
+      .map((k) => `<button data-mode="${k}" aria-pressed="${settings.mode === k}" type="button">${MODE_TAB[k]}</button>`).join('')}</div>
+    <p class="modehint">${MODE_HINT[settings.mode]}</p>
     ${dest}
     ${r && (settings.mode === 'flood' || settings.mode === 'surge') ? `<div class="strip"><p>経路に沿った水位（想定）${tlActive() ? '<em>色分けは最大の想定。地図は時間ごとの想定を表示中</em>' : ''}</p>${profileSvg(r, false)}<small>${profileWords(r)}</small></div>` : ''}
     <div class="row">
@@ -376,6 +407,11 @@ function renderDock() {
     </div>`
   const ph = document.getElementById('dk-photo')
   if (ph) ph.onclick = () => showTab('route')
+  const facts = document.getElementById('dk-facts')
+  if (facts) facts.onclick = () => {
+    showTab('route')
+    document.getElementById('rt-facts')?.scrollIntoView()
+  }
   const prev = document.getElementById('dk-prev')
   if (prev) prev.onclick = () => select(selected - 1)
   const next = document.getElementById('dk-next')
@@ -467,6 +503,12 @@ function renderRoute() {
       <p class="big">${m(r.length)}<span>徒歩 約${formatMinutes(r.length, speed().mps)}</span></p>
       <p class="hint">${esc(c.shelter.addr)}${c.shelter.note ? `／${esc(c.shelter.note)}` : ''}</p>
       ${kinds}
+      <h3 id="rt-facts">この避難場所について</h3>
+      <dl class="facts">
+        <dt>逃げられる災害（指定の区分）</dt><dd>${esc(shelterKinds(c.shelter))}</dd>
+        ${amenityDefs.categories.map((cat) => `<dt>${esc(cat.label_ja)}</dt><dd class="unk">未確認</dd>`).join('')}
+      </dl>
+      <p class="note">ここは<b>指定緊急避難場所</b>（命を守るために、まず逃げる場所）です。しばらく寝泊まりする「避難所」を兼ねているかどうか、トイレ・冷暖房・電源・備蓄などが実際にあるかは、このデータ（国土地理院）では分かりません。「未確認」は「無い」という意味ではありません。自治体の公式情報で確かめてください。</p>
       <h3>道案内</h3>
       <ol class="steps">${steps}</ol>
       <p class="hint">交差点の名前は信号機に付いている名前、通りの名前は道路データの名前です。名前のない道や交差点は、向きだけを示します。</p>
@@ -833,8 +875,10 @@ function renderGuide() {
   el.querySelectorAll<HTMLElement>('[data-member]').forEach((b) => (b.onclick = () => {
     const k = b.dataset.member as Member
     settings.members = settings.members.includes(k) ? settings.members.filter((x) => x !== k) : [...settings.members, k]
+    applyHousehold()
     save()
     renderGuide()
+    recompute()
   }))
   el.querySelectorAll<HTMLInputElement>('[data-done]').forEach((c) => (c.onchange = () => {
     const id = c.dataset.done!
@@ -905,9 +949,9 @@ function closeSheet() {
 // ---------------------------------------------------------------- はじめの画面と、自動で進む案内
 type StoryKind = 'surge' | 'flood' | 'quake'
 const STORIES: { id: StoryKind | 'guide'; title: string; text: string }[] = [
-  { id: 'surge', title: '高潮で、街はどこまで沈むか', text: '想定されている深さまで水を重ね、避難場所まで歩きます' },
+  { id: 'surge', title: '台風の高潮で、どこまで水が来るか', text: '想定されている深さを地図の色で見て、避難場所までたどります' },
   { id: 'flood', title: '堤防が切れたら、水はいつ届くか', text: '荒川の堤防が切れた想定で、浸水のひろがりを時間を追って見ます' },
-  { id: 'quake', title: '地震のあと、避難場所まで歩く', text: '最寄りの避難場所までの道のりを、街の中を歩いて確かめます' },
+  { id: 'quake', title: '地震のあと、避難場所まで歩く', text: '最寄りの避難場所までの道のりを、地図でたどります' },
   { id: 'guide', title: '地震の直後に、すること', text: '揺れた瞬間から順番に。住まいと家族に合わせた一覧です' },
 ]
 const story = { on: false, run: 0, kind: 'surge' as StoryKind, phase: 'intro' as 'intro' | 'walk' | 'end', cap: '', sub: '' }
@@ -1023,24 +1067,35 @@ function openOnboard(step: 1 | 2) {
   } else {
     el.innerHTML = `<div class="sheet">
       <p class="stepno">3 / 3</p>
-      <h1>何を見ますか</h1>
-      <p class="hint">選ぶと、地図の上で案内が始まります。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
-      <div class="choices">${STORIES.map((s) => `<button data-story="${s.id}"><b>${s.title}</b><span>${s.text}</span></button>`).join('')}</div>
+      <h1>いっしょに避難する人</h1>
+      <p class="hint">あてはまるものを選んでください（いくつでも。無ければそのまま進めます）。${settings.homeName ? `場所：${esc(settings.homeName)}` : ''}</p>
+      <div class="chips big">${(Object.keys(MEMBER_LABEL) as Member[]).map((k) => `<button class="chip" data-ob-member="${k}" aria-pressed="${settings.members.includes(k)}" type="button">${MEMBER_LABEL[k]}</button>`).join('')}</div>
+      <h3>住まい</h3>
+      <div class="chips big">${(Object.keys(HOUSING_LABEL) as Housing[]).map((k) => `<button class="chip" data-ob-housing="${k}" aria-pressed="${settings.housing === k}" type="button">${HOUSING_LABEL[k]}</button>`).join('')}</div>
+      <p class="note" id="ob-hh">${householdNote()}。乳幼児・高齢の家族・車いすを選ぶと、ゆっくり歩く目安で時間を出します。乳幼児（ベビーカー）と車いすでは、階段を避けた経路にします。あとから「くわしく」で変えられます。この端末の中だけに保存します。</p>
       <div class="row">
         <button class="btn" id="ob-back">場所を選び直す</button>
-        <button class="btn" id="ob-detail">自分で操作する</button>
+        <button class="btn primary" id="ob-detail">地図を見る</button>
       </div>
     </div>`
-    el.querySelectorAll<HTMLElement>('[data-story]').forEach((b) => (b.onclick = () => {
-      el.hidden = true
-      const id = b.dataset.story as StoryKind | 'guide'
-      if (id === 'guide') {
-        showTab('guide')
-      } else runStory(id)
+    el.querySelectorAll<HTMLElement>('[data-ob-member]').forEach((b) => (b.onclick = () => {
+      const k = b.dataset.obMember as Member
+      settings.members = settings.members.includes(k) ? settings.members.filter((x) => x !== k) : [...settings.members, k]
+      applyHousehold()
+      save()
+      b.setAttribute('aria-pressed', String(settings.members.includes(k)))
+      $('ob-hh').firstChild!.textContent = `${householdNote()}。乳幼児・高齢の家族・車いすを選ぶと、ゆっくり歩く目安で時間を出します。乳幼児（ベビーカー）と車いすでは、階段を避けた経路にします。あとから「くわしく」で変えられます。この端末の中だけに保存します。`
+    }))
+    el.querySelectorAll<HTMLElement>('[data-ob-housing]').forEach((b) => (b.onclick = () => {
+      settings.housing = b.dataset.obHousing as Housing
+      save()
+      el.querySelectorAll<HTMLElement>('[data-ob-housing]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
     }))
     $('ob-back').onclick = () => openOnboard(1)
     $('ob-detail').onclick = () => {
       el.hidden = true
+      renderGuide()
+      recompute()
       const r = activeRoute()
       if (r) scene.flyToPoints(r.legs.flatMap((l) => l.pts), 1.6)
       if (!settings.seenHelp) window.setTimeout(() => coach(), 1700)
@@ -1229,7 +1284,7 @@ function kind_reset() {
 const COACH: { sel: string; title: string; text: string }[] = [
   { sel: '#place', title: '選んだ場所', text: 'ここを押すと、いつでも場所を選び直せます。' },
   { sel: '#dock .dest', title: '最寄りの避難場所', text: '写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定です。矢印でほかの候補に切り替えられます。' },
-  { sel: '#dock .modes', title: '災害の種類', text: '洪水・高潮・地震・大規模な火事で、対応する避難場所と経路が変わります。' },
+  { sel: '#dock .modes', title: '災害の種類', text: '大雨（洪水）・台風（高潮）・地震・火事で、逃げる場所と経路が変わります。' },
   { sel: '#dock .strip', title: '経路に沿った水位', text: '自宅から避難場所までの、想定の浸水の深さです。色は地図と同じで、点線が0.5mです。' },
   { sel: '#dk-go', title: '道案内をはじめる', text: '地図の上で道のりをたどります。次に曲がる地点と、その場所の水位を、大人・こども・ベビーカー・車椅子の図で示します。' },
   { sel: '#tools', title: '全体表示と使い方', text: '上の印で、経路の全体が見える位置に戻ります。「？」で、使い方と注意をいつでも読めます。' },
@@ -1273,17 +1328,27 @@ function openTutorial() {
     <h1>使い方と注意</h1>
     <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
     <ol class="howto">
-      <li><b>場所を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
+      <li><b>場所と家族を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。次に、いっしょに避難する人を選びます（歩く速さと階段の扱いが変わります）。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
       <li><b>下の面</b><span>最寄りの指定緊急避難場所です。写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定が出ます。矢印でほかの候補に切り替えられます。</span></li>
       <li><b>経路に沿った水位</b><span>洪水・高潮では、自宅から避難場所までの想定の浸水の深さを帯で示します。色は地図と同じで、点線が0.5m、橙の印が曲がる地点です。</span></li>
       <li><b>道案内をはじめる</b><span>地図の上で道のりをたどります。上に、次に曲がる交差点と通りの名前。下に、いまいる地点の想定の水位を、大人・こども・ベビーカー・車椅子の図で示します。つまみを動かすと、好きな地点に移れます。</span></li>
-      <li><b>災害の種類</b><span>下の面で「洪水・高潮・地震・大規模な火事」を切り替えます。対応する避難場所と経路が変わります。</span></li>
+      <li><b>災害の種類</b><span>下の面で「大雨・台風・地震・火事」を切り替えます。大雨は川があふれる想定（洪水）、台風は海面が上がる想定（高潮）です。地震のあとの津波の想定は入っていません。</span></li>
       <li><b>地図を動かす</b><span>スマートフォン：1本指で移動、2本指で拡大。パソコン：ドラッグで移動、ホイールで拡大。地図はいつも北が上です。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
     </ol>
     <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右上の印を押すと、経路の全体が見える位置に戻ります。</p>
+    <h3>自動の解説を見る</h3>
+    <div class="choices">${STORIES.map((s) => `<button data-story="${s.id}" type="button"><b>${s.title}</b><span>${s.text}</span></button>`).join('')}</div>
     <button class="btn primary" id="tut-close" type="button">閉じる</button>
   </div>`
+  el.querySelectorAll<HTMLElement>('[data-story]').forEach((b) => (b.onclick = () => {
+    el.hidden = true
+    settings.seenHelp = true
+    save()
+    const id = b.dataset.story as StoryKind | 'guide'
+    if (id === 'guide') showTab('guide')
+    else runStory(id)
+  }))
   $('tut-close').onclick = () => {
     el.hidden = true
     settings.seenHelp = true
