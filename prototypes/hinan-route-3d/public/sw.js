@@ -1,8 +1,8 @@
 // 一度開いたあとは、通信できなくても動くようにする。
 // 同じ場所から配るファイルだけを保存し、通信できるときは新しいものに置き換える。
-const CACHE = 'hinan-route-3d-v12'
+const CACHE = 'hinan-route-3d-v13'
 // 避難場所の写真は、初回の表示のときに保存する（下の fetch で保存される）
-const DATA = ['meta.json', 'buildings.json', 'roads.json', 'shelters.json', 'water.json', 'depth_flood.json', 'depth_surge.json', 'timeline.json', 'towns.json', 'places.json']
+const DATA = ['meta.json', 'buildings.json', 'roads.json', 'shelters.json', 'water.json', 'depth_flood.json', 'depth_surge.json', 'timeline.json', 'towns.json', 'places.json', 'depth_tsunami.json']
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

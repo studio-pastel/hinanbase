@@ -305,4 +305,5 @@ dl.facts dd.unk { color: var(--sub); font-weight: 500; }
   #dock .strip .profile { height: 40px; }
   #dock .dest .kicker { display: none; }
   #dock .stats { padding: 5px 0; }
+  #dock .facts span:first-child { display: none; }
 }

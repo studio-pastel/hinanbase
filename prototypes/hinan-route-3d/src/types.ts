@@ -53,7 +53,7 @@ export interface AppData {
   shelters: Shelter[]
   water: WaterPoly[]
   /** 想定浸水深グリッド(cm)。65535 は「データなし」 */
-  depth: { flood: Uint16Array; surge: Uint16Array }
+  depth: { flood: Uint16Array; surge: Uint16Array; tsunami: Uint16Array | null }
   /** 町丁目の名前と代表点(m)。住所の入力に使う */
   towns: Town[]
   /** 名前のある交差点（信号機の名前）。[x, y, 名前] */

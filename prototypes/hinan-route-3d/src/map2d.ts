@@ -280,7 +280,7 @@ export class Map2D {
     const g = this.data.meta.grid
     const ctx = this.tintCv.getContext('2d')!
     const img = ctx.createImageData(g.nx, g.ny)
-    const water = this.mode === 'flood' || this.mode === 'surge'
+    const d = this.mode === 'flood' || this.mode === 'surge' ? this.data.depth[this.mode] : this.mode === 'quake' ? this.data.depth.tsunami : null
     this.tintOn = false
     if (this.ranks) {
       const cols = RANK_COLORS.map(rgb)
@@ -292,8 +292,7 @@ export class Map2D {
         img.data[o] = c[0]; img.data[o + 1] = c[1]; img.data[o + 2] = c[2]; img.data[o + 3] = 215
       }
       this.tintOn = true
-    } else if (water && (this.tintWanted || this.level > 0)) {
-      const d = this.data.depth[this.mode as 'flood' | 'surge']
+    } else if (d && (this.tintWanted || this.level > 0)) {
       const lv = this.level > 0 ? this.level : 1
       const cols = DEPTH_BANDS.map((b) => rgb(b.color))
       for (let j = 0; j < g.ny; j++) for (let i = 0; i < g.nx; i++) {

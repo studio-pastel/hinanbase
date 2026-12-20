@@ -76,7 +76,7 @@ const MODE_TAB: Record<Mode, string> = { flood: '大雨', surge: '台風', quake
 const MODE_HINT: Record<Mode, string> = {
   flood: '大雨で川があふれる想定（洪水）',
   surge: '台風で海面が上がる想定（高潮）',
-  quake: '揺れのあとに逃げる場所。津波・倒壊・火災の想定は、この地図に入っていません',
+  quake: '揺れのあとに逃げる場所。地図の色は津波の想定（東京都）。倒壊・火災の想定は入っていません',
   fire: '大規模な火事のときに逃げる場所。延焼の想定は、この地図に入っていません',
 }
 const KIND_LABEL: Record<string, string> = { flood: '洪水', surge: '高潮', quake: '地震', fire: '大規模な火事', tsunami: '津波', inland: '内水氾濫' }
@@ -91,6 +91,44 @@ function householdNote(): string {
   const sp = SPEEDS.find((x) => x.id === settings.speed) ?? SPEEDS[0]
   return `歩く速さ：${sp.label}／階段：${settings.avoidSteps ? '避ける' : '通る'}`
 }
+
+/** 水の深さを出す災害の種類か。地震は、津波の想定データがあるときだけ */
+function waterMode(): boolean {
+  return settings.mode === 'flood' || settings.mode === 'surge' || (settings.mode === 'quake' && !!data.depth.tsunami)
+}
+const tsunamiMode = () => settings.mode === 'quake' && !!data.depth.tsunami
+
+/** 経路の区間ごとの想定浸水深。洪水・高潮は道路の区間の値、津波は区間の点の升目の最大 */
+function legDepth(leg: Route['legs'][number]): number | null {
+  if (tsunamiMode()) {
+    let mx: number | null = null
+    for (const [x, y] of leg.pts) {
+      const d = depthAt(data, 'quake', x, y)
+      if (d !== null) mx = mx === null ? d : Math.max(mx, d)
+    }
+    return mx
+  }
+  return leg.edge ? (settings.mode === 'flood' ? leg.edge[7] : leg.edge[8]) : null
+}
+function routeDepthMax(r: Route): number | null {
+  if (!tsunamiMode()) return r.summary.depthMax
+  let mx: number | null = null
+  for (const leg of r.legs) {
+    const d = legDepth(leg)
+    if (d !== null) mx = mx === null ? d : Math.max(mx, d)
+  }
+  return mx
+}
+const WATER_NAME = () => (settings.mode === 'quake' ? '津波' : MODE_LABEL[settings.mode])
+
+/**
+ * 中央区が「防災拠点（避難所）」としている施設（区の公式ページ「防災拠点（避難所）・副拠点」、2026年12月20日に確認）。
+ * 国土地理院のデータにある名前と一致したものだけ。晴海西小学校・晴海西中学校は国土地理院のデータ（2023年12月）に無い。
+ * 対象区域・電話などは区のページの利用条件（無断転載不可）のため写していない。
+ */
+const CHUO_BASES = ['城東小学校', '京橋プラザ', '泰明小学校', '銀座中学校', '中央小学校', '明石小学校', '京橋築地小学校', '京華スクエア', '明正小学校', '常盤小学校', '十思スクエア', '日本橋小学校', '有馬小学校', '久松小学校', '日本橋中学校', '阪本小学校', '佃島小学校', '佃中学校', '月島第一小学校', '月島第二小学校', '月島第三小学校', '晴海中学校', '豊海小学校']
+const CHUO_BASE_URL = 'https://www.city.chuo.lg.jp/a0011/bousaianzen/bousai/bousaitaisaku/hinanjo/bousaikyotenfukukyoten.html'
+const isChuoBase = (sh: Shelter) => sh.muni.endsWith('中央区') && CHUO_BASES.includes(sh.name)
 
 /** 避難場所について、データから分かること */
 function shelterKinds(sh: Shelter): string {
@@ -315,7 +353,7 @@ function renderDock() {
   if (sim.line && r) {
     const total = sim.line.total
     const ticks = nav ? nav.steps.filter((x) => x.kind === 'left' || x.kind === 'right').map((x) => `<i style="left:${((x.at / total) * 100).toFixed(1)}%"><u>${x.kind === 'left' ? '左' : '右'}</u></i>`).join('') : ''
-    const water = settings.mode === 'flood' || settings.mode === 'surge'
+    const water = waterMode()
     el.className = 'walking'
     el.innerHTML = `
       <div class="hud3">
@@ -372,9 +410,9 @@ function renderDock() {
     const idx = data.shelters.indexOf(c.shelter)
     const ext = data.exterior[idx]
     const n = current!.candidates.length
-    const waterMode = settings.mode === 'flood' || settings.mode === 'surge'
-    const third = waterMode
-      ? `<div class="d"><b>${r.summary.depthMax === null ? '<small>データなし</small>' : `${r.summary.depthMax.toFixed(1)}m`}</b><span>経路の最大浸水</span></div>`
+    const dmax = routeDepthMax(r)
+    const third = waterMode()
+      ? `<div class="d"><b>${dmax === null ? `<small>${tsunamiMode() ? '想定なし' : 'データなし'}</small>` : `${dmax.toFixed(1)}m`}</b><span>${tsunamiMode() ? '経路の津波（最大）' : '経路の最大浸水'}</span></div>`
       : settings.mode === 'quake'
         ? `<div><b><small>${c.shelter.kinds.includes('tsunami') ? '登録あり' : '登録なし'}</small></b><span>津波の指定</span></div>`
         : `<div><b>${r.summary.bridges ? `${r.summary.bridges}か所` : 'なし'}</b><span>橋</span></div>`
@@ -393,14 +431,14 @@ function renderDock() {
       <div><b>約${formatMinutes(r.length, speed().mps)}</b><span>徒歩</span></div>
       ${third}
     </div>
-    <button class="facts" id="dk-facts" type="button"><span><b>逃げられる災害</b>${esc(shelterKinds(c.shelter))}</span><span><b>トイレ・冷暖房・電源など</b>未確認</span><em>くわしく</em></button>`
+    <button class="facts" id="dk-facts" type="button"><span><b>逃げられる災害</b>${esc(shelterKinds(c.shelter))}</span><span><b>${isChuoBase(c.shelter) ? '避難所として' : '避難所を兼ねるか'}</b>${isChuoBase(c.shelter) ? '防災拠点（寝泊まりもする場所）' : '未確認'}</span><span><b>トイレ・電源など</b>未確認</span><em>くわしく</em></button>`
   }
   el.innerHTML = `
     <div class="seg modes" role="group" aria-label="災害の種類">${(Object.keys(MODE_LABEL) as Mode[])
       .map((k) => `<button data-mode="${k}" aria-pressed="${settings.mode === k}" type="button">${MODE_TAB[k]}</button>`).join('')}</div>
     <p class="modehint">${MODE_HINT[settings.mode]}</p>
     ${dest}
-    ${r && (settings.mode === 'flood' || settings.mode === 'surge') ? `<div class="strip"><p>経路に沿った水位（想定）${tlActive() ? '<em>色分けは最大の想定。地図は時間ごとの想定を表示中</em>' : ''}</p>${profileSvg(r, false)}<small>${profileWords(r)}</small></div>` : ''}
+    ${r && waterMode() ? `<div class="strip"><p>経路に沿った${tsunamiMode() ? '津波の深さ' : '水位'}（想定）${tlActive() ? '<em>色分けは最大の想定。地図は時間ごとの想定を表示中</em>' : ''}</p>${profileSvg(r, false)}<small>${profileWords(r)}</small></div>` : ''}
     <div class="row">
       <button class="btn primary" id="dk-go" type="button" ${r ? '' : 'disabled'}>${ICON.play}<span>道案内をはじめる</span></button>
       <button class="btn" id="dk-more" type="button">${ICON.more}<span>くわしく</span></button>
@@ -506,9 +544,12 @@ function renderRoute() {
       <h3 id="rt-facts">この避難場所について</h3>
       <dl class="facts">
         <dt>逃げられる災害（指定の区分）</dt><dd>${esc(shelterKinds(c.shelter))}</dd>
+        <dt>避難所（寝泊まりする場所）を兼ねるか</dt><dd${isChuoBase(c.shelter) ? '>防災拠点（避難所）' : ' class="unk">未確認'}</dd>
         ${amenityDefs.categories.map((cat) => `<dt>${esc(cat.label_ja)}</dt><dd class="unk">未確認</dd>`).join('')}
       </dl>
-      <p class="note">ここは<b>指定緊急避難場所</b>（命を守るために、まず逃げる場所）です。しばらく寝泊まりする「避難所」を兼ねているかどうか、トイレ・冷暖房・電源・備蓄などが実際にあるかは、このデータ（国土地理院）では分かりません。「未確認」は「無い」という意味ではありません。自治体の公式情報で確かめてください。</p>
+      <p class="note">ここは<b>指定緊急避難場所</b>（命を守るために、まず逃げる場所）です。${isChuoBase(c.shelter)
+        ? `中央区はこの施設を<b>防災拠点（避難所）</b>にもしています。自宅に住み続けられなくなったときに、一定期間くらす場所です（<a href="${CHUO_BASE_URL}" target="_blank" rel="noopener">中央区「防災拠点（避難所）・副拠点」</a>、2026年12月20日に確認）。防災拠点ごとに対象の町が決まっているので、自分の町の防災拠点は同じページで確かめてください。区は、自宅が無事なら自宅にとどまること（在宅避難）を案内しています。`
+        : 'しばらく寝泊まりする「避難所」を兼ねているかどうかは、手元のデータでは分かりません。'}トイレ・冷暖房・電源・備蓄などが実際にあるかを施設ごとに示した公開データは、見つけられていません。「未確認」は「無い」という意味ではありません。自治体の公式情報で確かめてください。</p>
       <h3>道案内</h3>
       <ol class="steps">${steps}</ol>
       <p class="hint">交差点の名前は信号機に付いている名前、通りの名前は道路データの名前です。名前のない道や交差点は、向きだけを示します。</p>
@@ -620,14 +661,15 @@ function stopSim() {
 /** 経路に沿った想定浸水深の帯。左が自宅、右が避難場所。値のない区間は灰色 */
 function profileSvg(r: Route, withPos: boolean): string {
   const W = 320, H = 56, B = 6
-  const max = Math.max(1, r.summary.depthMax ?? 0)
+  const max = Math.max(1, routeDepthMax(r) ?? 0)
   const yOf = (d: number) => H - B - (d / max) * (H - B - 6)
   const parts: string[] = []
   let x = 0
   for (const leg of r.legs) {
     const w = (leg.len / r.length) * W
-    const d = leg.edge ? (settings.mode === 'flood' ? leg.edge[7] : leg.edge[8]) : null
-    if (d === null) parts.push(`<rect x="${x.toFixed(1)}" y="${H - B}" width="${(w + 0.3).toFixed(1)}" height="${B}" fill="#c9c9c9"/>`)
+    const d = legDepth(leg)
+    if (d === null && tsunamiMode()) parts.push(`<rect x="${x.toFixed(1)}" y="${H - B}" width="${(w + 0.3).toFixed(1)}" height="${B}" fill="#e2e8f0"/>`)
+    else if (d === null) parts.push(`<rect x="${x.toFixed(1)}" y="${H - B}" width="${(w + 0.3).toFixed(1)}" height="${B}" fill="#c9c9c9"/>`)
     else {
       const c = d < 0.01 ? '#e2e8f0' : (DEPTH_BANDS.find((b) => d < b.max) ?? DEPTH_BANDS[DEPTH_BANDS.length - 1]).color
       parts.push(`<rect x="${x.toFixed(1)}" y="${yOf(d).toFixed(1)}" width="${(w + 0.3).toFixed(1)}" height="${(H - yOf(d)).toFixed(1)}" fill="${c}"/>`)
@@ -646,7 +688,8 @@ function profileSvg(r: Route, withPos: boolean): string {
 }
 
 function profileWords(r: Route): string {
-  const d = r.summary.depthMax
+  const d = routeDepthMax(r)
+  if (d === null && tsunamiMode()) return 'この経路には、津波の浸水が想定されている升目がありません（浸水しないという保証ではありません）。'
   if (d === null) return 'この経路には、想定浸水深のデータがありません。'
   if (d < 0.01) return 'この経路に、浸水の想定はありません。'
   const w = figureWords(d)
@@ -661,7 +704,8 @@ function renderSim() {
     el.innerHTML = '<p class="lead">先に、場所を選んでください。</p>'
     return
   }
-  const water = settings.mode === 'flood' || settings.mode === 'surge'
+  const water = waterMode()
+  const dmax = routeDepthMax(r)
   el.innerHTML = `
     ${timeline && settings.mode === 'flood' ? `
     <h3>堤防が切れたあとの時間の経過（浸水ナビ）</h3>
@@ -679,13 +723,15 @@ function renderSim() {
     <p class="note">スライダーの時刻に家を出たとして歩きます。${esc(timeline.data.scenarios[tl.scn].location)} 地点の堤防が切れた、という1つの想定（${esc(timeline.data.scenarios[tl.scn].scale)}）で、実際にどこが、いつ切れるかは分かりません。データにあるのは深さの区分だけなので、<b>水面は各区分の下限の高さ</b>に描いています（0.5〜3m なら 0.5m）。時刻は10分〜3時間おきで、その間の変化は分かりません。破堤から${TL_HOURS}時間までを扱い、それより後は表示していません。</p>` : ''}` : ''}
     ${water && !tlActive() ? `
     <h3>経路に沿った想定浸水深</h3>
-    <p class="note">地図の色と下の帯は、${settings.mode === 'flood' ? '想定最大規模の洪水' : '東京都の高潮浸水想定'}での浸水の深さです。水が増えていく速さは、このデータには含まれていません。実際には、浸水が始まる前に避難を終えることが前提です。</p>
+    <p class="note">${tsunamiMode()
+      ? '地図の色と下の帯は、東京都の被害想定（令和4年）にある津波の最大浸水深です。南海トラフ巨大地震（5つのケースの最大）と大正関東地震のうち、大きいほうを出しています。元のデータには浸水する升目（10m四方）だけが載っているので、色のない場所は「このデータに浸水の升目がない」という意味で、浸水しない保証ではありません。<b>津波は流れが強く、同じ深さの洪水より危険です。</b>揺れたら、津波の情報を待たずに高い所へ動くことが前提です。'
+      : `地図の色と下の帯は、${settings.mode === 'flood' ? '想定最大規模の洪水' : '東京都の高潮浸水想定'}での浸水の深さです。水が増えていく速さは、このデータには含まれていません。実際には、浸水が始まる前に避難を終えることが前提です。`}</p>
     ${profileSvg(r, false)}
-    <p class="hint">左が自宅、右が避難場所。灰色はデータのない区間、橙の印は曲がる地点、点線は0.5m。</p>
+    <p class="hint">左が自宅、右が避難場所。${tsunamiMode() ? '' : '灰色はデータのない区間、'}橙の印は曲がる地点、点線は0.5m。</p>
     <h3>だれにとって、どのくらいの深さか</h3>
-    ${r.summary.depthMax === null ? '<p class="note">この経路には想定浸水深のデータがないため、図を出せません。</p>' : `
-    <div class="figbox">${figuresSvg(r.summary.depthMax)}</div>
-    <p class="hint">この経路でいちばん深い地点の想定（${r.summary.depthMax.toFixed(1)}m）を、4つの姿に重ねた図</p>`}
+    ${dmax === null ? `<p class="note">${tsunamiMode() ? 'この経路には、津波の浸水が想定されている升目がないため、図を出せません。' : 'この経路には想定浸水深のデータがないため、図を出せません。'}</p>` : `
+    <div class="figbox">${figuresSvg(dmax)}</div>
+    <p class="hint">この経路でいちばん深い地点の想定（${dmax.toFixed(1)}m）を、4つの姿に重ねた図</p>`}
     <ul class="plain">
       <li>大人の男性で試した実験では、ひざの高さ（40〜50cm）までは歩けても、股下（約80cm）で歩きづらくなり、腰（約1m）では歩くのが非常に難しくなります。流れがあると、もっと浅くても歩けません（国土交通省の資料）。</li>
       <li>こどもは、50〜70cmで避難が難しくなるとされています（国土交通省 四国地方整備局の資料）。</li>
@@ -789,10 +835,10 @@ function updateHud(dt: number) {
     dColor = rank === 0 ? '#e2e8f0' : RANK_COLORS[rank]
     dFig = rank === 0 ? null : floor
     tlNote = `破堤から ${formatSpan(now)}（${timeline!.data.scenarios[tl.scn].location} の堤防が切れた想定）`
-  } else if (settings.mode === 'flood' || settings.mode === 'surge') {
+  } else if (waterMode()) {
     const d = depthAt(data, settings.mode, p.x, p.y)
-    dNum = d === null ? 'データなし' : `${d.toFixed(1)}m`
-    dWords = d === null ? 'この地点には想定浸水深のデータがありません' : d < 0.01 ? 'この地点に浸水の想定はありません' : `大人：${figureWords(d).adult}／こども：${figureWords(d).child}`
+    dNum = d === null ? (tsunamiMode() ? '想定なし' : 'データなし') : `${d.toFixed(1)}m`
+    dWords = d === null ? (tsunamiMode() ? 'この地点は、津波の浸水が想定されている升目に入っていません' : 'この地点には想定浸水深のデータがありません') : d < 0.01 ? 'この地点に浸水の想定はありません' : `大人：${figureWords(d).adult}／こども：${figureWords(d).child}`
     dColor = d === null ? '#cbd5e1' : d < 0.01 ? '#e2e8f0' : (DEPTH_BANDS.find((x) => d < x.max) ?? DEPTH_BANDS[DEPTH_BANDS.length - 1]).color
     dFig = d !== null && d >= 0.01 ? d : null
   }
@@ -900,6 +946,7 @@ function renderAbout() {
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
       ${Object.keys(data.exterior).length ? `<li><b>避難場所の外観写真（${Object.keys(data.exterior).length}施設）</b><br/>Wikimedia Commons の写真を縮小して掲載<small>${Object.entries(data.exterior).map(([i, e]) => `${esc(data.shelters[Number(i)].name)}：<a href="${esc(e.page)}" target="_blank" rel="noopener">${esc(e.author)}</a>（${esc(e.license)}）`).join('／')}</small><small>外観写真のない施設は、航空写真だけを表示します。</small></li>` : ''}
       <li><b>避難場所の航空写真</b><br/>国土地理院 シームレス空中写真（地理院タイル）（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
+      ${data.depth.tsunami ? '<li><b>津波の想定浸水深</b><br/>津波浸水分布（令和4年度 首都直下地震等による東京の被害想定結果）区部・南海トラフ巨大地震（全5ケース最大値）と大正関東地震の浸水深（東京都総務局、CC BY 4.0）<small>10m四方の升目の最大浸水深を、このアプリの12mの升目に合わせ、2つの想定の大きいほうを入れています。川・運河の水面の升目は除いています。到達時間のデータは、読み方を確かめられていないため使っていません。</small></li>' : ''}
       <li><b>交差点の名前</b><br/>Overture Maps（OpenStreetMap 由来）の信号機の名前（ODbL 1.0）<small>名前の付いた信号機がある交差点だけです。</small></li>
       <li><b>駅・橋・川の名前</b><br/>Overture Maps（OpenStreetMap 由来、ODbL 1.0）<small>名前の付いているものだけです。位置は駅の出入口や橋の端ではなく、おおよその中心です。</small></li>
       <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li>
@@ -907,7 +954,8 @@ function renderAbout() {
     <h3>このアプリで分かること・分からないこと</h3>
     <ul class="plain">
       <li>建物 ${data.buildings.length.toLocaleString()}棟のうち、洪水の想定浸水深の値があるのは ${nFlood.toLocaleString()}棟、高潮は ${nSurge.toLocaleString()}棟です。値のない建物は灰色で示し、0mとは扱いません（区域の外なのか、調べられていないのかを、このデータでは区別できません）。</li>
-      <li>洪水の想定は次の流域のものです：${meta.rivers.map(esc).join('、')}。内水氾濫と津波の想定は入っていません。</li>
+      <li>洪水の想定は次の流域のものです：${meta.rivers.map(esc).join('、')}。内水氾濫の想定は入っていません。</li>
+      <li>「地震」では、津波の想定浸水深だけを地図に出します。地震の規模による揺れ・倒壊・火災・液状化は入っておらず、経路は平常時の道路で求めています。津波がいつ届くかも出していません。</li>
       <li>道路と地面の浸水深は、${meta.grid.reach}m以内にある建物の値の平均から求めています。道路そのものを測った値ではありません。</li>
       <li>道路 ${data.roads.edges.length.toLocaleString()}区間のうち、幅員の値があるのは ${nWidth}区間だけです。地図の道の太さは種別ごとの見た目で、実際の幅ではありません。</li>
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
@@ -928,9 +976,9 @@ function renderLegend() {
     el.innerHTML = `<b>${esc(sc.location)} の堤防が切れた場合（浸水ナビ）</b>${timeline!.data.rankLabels.slice(1).map((l, i) => `<span><i style="background:${RANK_COLORS[i + 1]}"></i>${l}</span>`).join('')}`
     return
   }
-  const water = (settings.mode === 'flood' || settings.mode === 'surge')
+  const water = waterMode()
   el.hidden = !water
-  if (water) el.innerHTML = `<b>${MODE_LABEL[settings.mode]}の想定浸水深</b>${DEPTH_BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}<span><i style="background:#c9c9c9"></i>データなし</span>`
+  if (water) el.innerHTML = `<b>${WATER_NAME()}の想定浸水深</b>${DEPTH_BANDS.slice(0, tsunamiMode() ? 2 : 5).map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}${tsunamiMode() ? '' : '<span><i style="background:#c9c9c9"></i>データなし</span>'}`
 }
 
 function showTab(name: string) {
@@ -1259,7 +1307,7 @@ async function runStory(kind: StoryKind) {
     }
     caption(
       `最寄りの避難場所は ${r.shelter.name}。${m(r.length)}・徒歩 約${formatMinutes(r.length, speed().mps)}`,
-      kind === 'quake' ? '平常時の街の形です。建物の倒壊や火災による通行止めは再現していません。' : kind === 'surge' ? '地図の色は想定の深さです。道のりをたどります。' : '水が来る前に歩く想定で、道のりをたどります。',
+      kind === 'quake' ? '地図の色は津波の想定です。建物の倒壊や火災による通行止めは入っていません。' : kind === 'surge' ? '地図の色は想定の深さです。道のりをたどります。' : '水が来る前に歩く想定で、道のりをたどります。',
     )
     await scene.flyToPoints(r.legs.flatMap((l) => l.pts), 2.8)
     ok()
@@ -1332,7 +1380,7 @@ function openTutorial() {
       <li><b>下の面</b><span>最寄りの指定緊急避難場所です。写真、道のり、徒歩の時間、経路でいちばん深い浸水の想定が出ます。矢印でほかの候補に切り替えられます。</span></li>
       <li><b>経路に沿った水位</b><span>洪水・高潮では、自宅から避難場所までの想定の浸水の深さを帯で示します。色は地図と同じで、点線が0.5m、橙の印が曲がる地点です。</span></li>
       <li><b>道案内をはじめる</b><span>地図の上で道のりをたどります。上に、次に曲がる交差点と通りの名前。下に、いまいる地点の想定の水位を、大人・こども・ベビーカー・車椅子の図で示します。つまみを動かすと、好きな地点に移れます。</span></li>
-      <li><b>災害の種類</b><span>下の面で「大雨・台風・地震・火事」を切り替えます。大雨は川があふれる想定（洪水）、台風は海面が上がる想定（高潮）です。地震のあとの津波の想定は入っていません。</span></li>
+      <li><b>災害の種類</b><span>下の面で「大雨・台風・地震・火事」を切り替えます。大雨は川があふれる想定（洪水）、台風は海面が上がる想定（高潮）です。地震では、津波の想定の深さを地図に出します（倒壊・火災の想定は入っていません）。</span></li>
       <li><b>地図を動かす</b><span>スマートフォン：1本指で移動、2本指で拡大。パソコン：ドラッグで移動、ホイールで拡大。地図はいつも北が上です。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
     </ol>

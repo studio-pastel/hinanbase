@@ -22,6 +22,14 @@ export async function loadData(): Promise<AppData> {
     grid('depth_surge.json'),
     json<AppData['towns']>('towns.json'),
   ])
+  // 津波の想定浸水深（東京都）。無ければ「地震」に水の表示を出さない
+  let tsunami: Uint16Array | null = null
+  try {
+    const r = await fetch('./data/depth_tsunami.json')
+    if (r.ok) tsunami = Uint16Array.from((await r.json()) as number[])
+  } catch {
+    tsunami = null
+  }
   // 交差点の名前は無くても動かす
   let signals: AppData['signals'] = []
   let stations: AppData['stations'] = []
@@ -47,17 +55,25 @@ export async function loadData(): Promise<AppData> {
   } catch {
     exterior = {}
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, towns, signals, stations, bridges, waters, exterior }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge, tsunami }, towns, signals, stations, bridges, waters, exterior }
 }
 
-/** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */
+/** その災害の種類で使う想定浸水深の升目。地震は津波の想定。無ければ null */
+export function depthGrid(data: AppData, mode: Mode): Uint16Array | null {
+  if (mode === 'flood' || mode === 'surge') return data.depth[mode]
+  if (mode === 'quake') return data.depth.tsunami
+  return null
+}
+
+/** その地点の想定浸水深(m)。値の無い地点は null（0 ではない）。津波では「このデータに浸水の升目がない」も null */
 export function depthAt(data: AppData, mode: Mode, x: number, y: number): number | null {
-  if (mode !== 'flood' && mode !== 'surge') return null
+  const grid = depthGrid(data, mode)
+  if (!grid) return null
   const g = data.meta.grid
   const i = Math.round((x - g.x0) / g.size)
   const j = Math.round((y - g.y0) / g.size)
   if (i < 0 || j < 0 || i >= g.nx || j >= g.ny) return null
-  const v = data.depth[mode][j * g.nx + i]
+  const v = grid[j * g.nx + i]
   return v === NO_DEPTH ? null : v / 100
 }
 
