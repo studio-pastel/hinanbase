@@ -19,7 +19,7 @@ export class Human {
 
   private async load() {
     const loader = new GLTFLoader()
-    const [person, walk, idle] = await Promise.all(['person', 'walk', 'idle'].map((n) => loader.loadAsync(`./models/${n}.glb`)))
+    const [person, walk, idle] = await Promise.all(['person', 'walk', 'idle'].map((n) => loader.loadAsync(`./models/${n}.gltf.json`)))
     const model = person.scene
     model.traverse((o) => {
       const m = o as THREE.SkinnedMesh

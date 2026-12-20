@@ -117,6 +117,7 @@ cp tools/towns_base.json in/ && python3 tools/build_towns.py in public/data
 # 8. 外壁写真つきの建物（PLATEAU LOD2）。取得に約550MB、変換後は約110MB
 python3 tools/fetch_lod2.py lod2_src
 node tools/build_lod2.mjs lod2_src public/lod2
+node tools/glb_to_gltf.mjs public/lod2   # glb を JSON＋画像に分ける（.glb を配れない配信先のため）
 ```
 
 別の自治体にするときは、`tools/` の3本にある対象範囲（`BBOX` / `bb` / タイル番号）を変えます。PLATEAU の建物に浸水深の属性があり、指定緊急避難場所の登録がある自治体であることが条件です。

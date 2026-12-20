@@ -5,6 +5,7 @@
 // - 座標を、このアプリの平面座標（東 x・北 y、three.js では X=x, Y=高さ, Z=-y）に直す
 // - 地面の高低差は表示していないので、建物ごとに最も低い点を高さ 0 に合わせる
 // - 写真は縦横を半分（最大 2048px）に縮め、形状は meshopt で圧縮する
+// - 出力は glb。このあと tools/glb_to_gltf.mjs で JSON＋画像に分ける
 // - LOD1 の建物（buildings.json）ごとに、どのタイルに LOD2 があるかを index.json に書く
 import fs from 'fs'
 import path from 'path'
