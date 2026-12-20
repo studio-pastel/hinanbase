@@ -179,6 +179,7 @@ output { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-num
 .cand small { color: var(--sub); font-size: 12px; }
 .hero { margin: 12px 0 0; }
 .hero img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 12px; display: block; background: #cbd5e1; }
+.hero a, .sources a { color: var(--accent); }
 .hero figcaption { font-size: 11.5px; color: var(--sub); margin-top: 4px; }
 .big { font-size: 28px; font-weight: 800; margin: 10px 0 0 !important; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .big span { font-size: 15px; font-weight: 600; margin-left: 10px; }

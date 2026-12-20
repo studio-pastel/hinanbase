@@ -62,6 +62,18 @@ export interface AppData {
   lod2: Lod2 | null
   /** 名前のある交差点（信号機の名前）。[x, y, 名前] */
   signals: [number, number, string][]
+  /** 避難場所の外観写真（ある施設だけ）。キーは shelters.json の並び順の番号 */
+  exterior: Record<string, ExteriorPhoto>
+}
+
+export interface ExteriorPhoto {
+  file: string
+  author: string
+  license: string
+  licenseUrl: string
+  /** 出典のページ（Wikimedia Commons） */
+  page: string
+  title: string
 }
 
 export interface Lod2 {

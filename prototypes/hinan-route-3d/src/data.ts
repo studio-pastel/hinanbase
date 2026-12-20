@@ -42,7 +42,15 @@ export async function loadData(): Promise<AppData> {
   } catch {
     signals = []
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals }
+  // 外観写真は、見つかった施設の分だけある
+  let exterior: AppData['exterior'] = {}
+  try {
+    const r = await fetch('./shelters/exterior.json')
+    if (r.ok) exterior = await r.json()
+  } catch {
+    exterior = {}
+  }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals, exterior }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

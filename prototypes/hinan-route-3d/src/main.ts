@@ -283,6 +283,7 @@ function renderCard() {
   const c = current.candidates[selected]
   const r = activeRoute()!
   const idx = data.shelters.indexOf(c.shelter)
+  const ext = data.exterior[idx]
   const water = settings.mode === 'flood' || settings.mode === 'surge'
   const dd = depthAt(data, settings.mode, c.shelter.x, c.shelter.y)
   const facts: string[] = []
@@ -293,8 +294,9 @@ function renderCard() {
   const n = current.candidates.length
   el.innerHTML = `
     <button class="photo" id="card-photo" type="button" aria-label="${esc(c.shelter.name)} をくわしく見る">
-      <img src="./shelters/${idx}.jpg" alt="${esc(c.shelter.name)} 付近の航空写真" />
-      <span><i>航空写真：</i>国土地理院</span>
+      ${ext
+        ? `<img src="./shelters/${esc(ext.file)}" alt="${esc(c.shelter.name)} の外観写真" /><span><i>写真：</i>${esc(ext.author)}／${esc(ext.license)}</span>`
+        : `<img src="./shelters/${idx}.jpg" alt="${esc(c.shelter.name)} 付近の航空写真" /><span><i>航空写真：</i>国土地理院</span>`}
     </button>
     <div class="body">
       <p class="kicker"><i></i>「${MODE_LABEL[settings.mode]}」の指定緊急避難場所</p>
@@ -456,11 +458,12 @@ function renderRoute() {
   } else {
     const cards = current.candidates.map((c: Candidate, i) => `
       <button class="cand" data-cand="${i}" aria-pressed="${i === selected}" type="button">
-        <img src="./shelters/${data.shelters.indexOf(c.shelter)}.jpg" alt="" loading="lazy" />
+        <img src="./shelters/${data.exterior[data.shelters.indexOf(c.shelter)]?.file ?? `${data.shelters.indexOf(c.shelter)}.jpg`}" alt="" loading="lazy" />
         <span><b>${esc(c.shelter.name)}</b><small>${m(c.shortest.length)}・徒歩 約${formatMinutes(c.shortest.length, speed().mps)}</small></span>
       </button>`).join('')
     const c = current.candidates[selected]
     const r = activeRoute()!
+    const ext = data.exterior[data.shelters.indexOf(c.shelter)]
     const kinds = c.careful
       ? `<div class="seg" role="group" aria-label="経路の選び方">
           <button data-kind="shortest" aria-pressed="${kind === 'shortest'}" type="button">標準 ${m(c.shortest.length)}</button>
@@ -472,6 +475,7 @@ function renderRoute() {
       : ''
     body = `<p class="count">「${MODE_LABEL[settings.mode]}」に対応する指定緊急避難場所：範囲内 ${current.designated}か所。近い順に${current.candidates.length}か所</p>
       <div class="cands">${cards}</div>
+      ${ext ? `<figure class="hero"><img src="./shelters/${esc(ext.file)}" alt="${esc(c.shelter.name)} の外観写真" /><figcaption>外観写真：${esc(ext.author)}（<a href="${esc(ext.licenseUrl)}" target="_blank" rel="noopener">${esc(ext.license)}</a>）。<a href="${esc(ext.page)}" target="_blank" rel="noopener">Wikimedia Commons</a> の写真を縮小して掲載。撮影後に建て替えや改修がされていることがあります。</figcaption></figure>` : ''}
       <figure class="hero"><img src="./shelters/${data.shelters.indexOf(c.shelter)}.jpg" alt="${esc(c.shelter.name)} 付近の航空写真" /><figcaption>${esc(c.shelter.name)} 付近の航空写真（国土地理院）。中央が登録地点。撮影の時期は場所によって異なります。</figcaption></figure>
       <p class="big">${m(r.length)}<span>徒歩 約${formatMinutes(r.length, speed().mps)}</span></p>
       <p class="hint">${esc(c.shelter.addr)}${c.shelter.note ? `／${esc(c.shelter.note)}` : ''}</p>
@@ -845,7 +849,8 @@ function renderAbout() {
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
       ${data.lod2 ? `<li><b>外壁写真つきの建物</b><br/>${esc(data.lod2.source)}（国土交通省、CC BY 4.0）<small>外壁と屋根の写真は航空写真から作られたもので、路上の目線ではぼやけて見えます。近くの建物だけ読み込み、遠くは箱の形で表示します。</small></li>` : ''}
-      <li><b>避難場所の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
+      ${Object.keys(data.exterior).length ? `<li><b>避難場所の外観写真（${Object.keys(data.exterior).length}施設）</b><br/>Wikimedia Commons の写真を縮小して掲載<small>${Object.entries(data.exterior).map(([i, e]) => `${esc(data.shelters[Number(i)].name)}：<a href="${esc(e.page)}" target="_blank" rel="noopener">${esc(e.author)}</a>（${esc(e.license)}）`).join('／')}</small><small>外観写真のない施設は、航空写真だけを表示します。</small></li>` : ''}
+      <li><b>避難場所の航空写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
       <li><b>交差点の名前</b><br/>Overture Maps（OpenStreetMap 由来）の信号機の名前（ODbL 1.0）<small>名前の付いた信号機がある交差点だけです。</small></li>
       <li><b>歩く人のモデルと歩行の動き</b><br/>Microsoft Rocketbox Avatar Library（Microsoft、MIT License）</li>
       <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
