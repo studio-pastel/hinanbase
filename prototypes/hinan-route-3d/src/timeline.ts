@@ -33,6 +33,26 @@ function unpack<T extends Uint8Array | Int16Array>(rle: number[], out: T): T {
   return out
 }
 
+/**
+ * 表示する時間を、破堤から hours 時間までに絞る。
+ * それより後に初めて浸水が現れるマスは「この時間内には届かない」扱いになる。
+ */
+export function limitHours(data: TimelineData, hours: number): TimelineData {
+  return {
+    ...data,
+    scenarios: data.scenarios.map((sc) => {
+      const n = sc.minutes.filter((m) => m <= hours * 60).length
+      if (n === sc.minutes.length) return sc
+      return {
+        ...sc,
+        minutes: sc.minutes.slice(0, n),
+        frames: sc.frames.slice(0, n),
+        arrive: sc.arrive.map((v, i) => (i % 2 === 0 && v >= n ? -1 : v)),
+      }
+    }),
+  }
+}
+
 export class Timeline {
   private frameCache = new Map<string, Uint8Array>()
   private arriveCache = new Map<number, Int16Array>()

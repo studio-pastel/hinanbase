@@ -64,6 +64,37 @@ for i, cx in enumerate(range(x0, x1 + 1, STEP)):
             "x0": round((west - LON0) * MX, 2), "x1": round((east - LON0) * MX, 2),
             "y0": round((south - LAT0) * MY, 2), "y1": round((north - LAT0) * MY, 2),
         })
+
+# 引いて見たときに範囲の外が空白にならないよう、周辺を粗い写真（ズーム14、1画素 約8m）で1枚にまとめる
+ZW = 14
+nw = 2**ZW
+PAD_LON, PAD_LAT = 0.075, 0.06
+wx0 = int((BBOX[0] - PAD_LON + 180) / 360 * nw)
+wx1 = int((BBOX[2] + PAD_LON + 180) / 360 * nw)
+wy0 = int((1 - math.asinh(math.tan(math.radians(BBOX[3] + PAD_LAT))) / math.pi) / 2 * nw)
+wy1 = int((1 - math.asinh(math.tan(math.radians(BBOX[1] - PAD_LAT))) / math.pi) / 2 * nw)
+wide = Image.new("RGB", ((wx1 - wx0 + 1) * 256, (wy1 - wy0 + 1) * 256))
+for x in range(wx0, wx1 + 1):
+    for y in range(wy0, wy1 + 1):
+        f = WORK / f"w{ZW}_{x}_{y}.jpg"
+        if not f.exists():
+            r = S.get(f"https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{ZW}/{x}/{y}.jpg", timeout=30)
+            r.raise_for_status()
+            f.write_bytes(r.content)
+            time.sleep(0.05)
+        wide.paste(Image.open(f), ((x - wx0) * 256, (y - wy0) * 256))
+wide.save(OUT / "wide.jpg", quality=72, optimize=True)
+
+
+def lonlat_w(x, y):
+    return x / nw * 360 - 180, math.degrees(math.atan(math.sinh(math.pi * (1 - 2 * y / nw))))
+
+
+ww, wn = lonlat_w(wx0, wy0)
+we, ws = lonlat_w(wx1 + 1, wy1 + 1)
+wide_info = {"file": "wide.jpg", "x0": round((ww - LON0) * MX, 2), "x1": round((we - LON0) * MX, 2),
+             "y0": round((ws - LAT0) * MY, 2), "y1": round((wn - LAT0) * MY, 2)}
 (OUT / "photo.json").write_text(json.dumps({
-    "source": "国土地理院 シームレス空中写真（地理院タイル）", "zoom": Z, "chunks": chunks}, ensure_ascii=False, indent=1))
+    "source": "国土地理院 シームレス空中写真（地理院タイル）", "zoom": Z, "chunks": chunks, "wide": wide_info}, ensure_ascii=False, indent=1))
+print(wide.size, (OUT / "wide.jpg").stat().st_size)
 print(W, H, len(chunks), sum((OUT / c["file"]).stat().st_size for c in chunks))

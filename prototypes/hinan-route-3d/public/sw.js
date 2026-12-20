@@ -1,6 +1,6 @@
 // 一度開いたあとは、通信できなくても動くようにする。
 // 同じ場所から配るファイルだけを保存し、通信できるときは新しいものに置き換える。
-const CACHE = 'hinan-route-3d-v8'
+const CACHE = 'hinan-route-3d-v9'
 // 写真は photo.json に書かれたファイルを、初回の表示のときに保存する（下の fetch で保存される）
 const DATA = ['meta.json', 'buildings.json', 'roads.json', 'shelters.json', 'water.json', 'depth_flood.json', 'depth_surge.json', 'timeline.json', 'towns.json', 'places.json']
 

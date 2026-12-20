@@ -107,3 +107,21 @@ describe('曲がりの少ない経路', () => {
     expect(line.total).toBeGreaterThan(100)
   })
 })
+
+import { limitHours, Timeline } from '../src/timeline'
+
+describe('浸水の時間変化を24時間までに絞る', () => {
+  const grid = { x0: 0, y0: 0, nx: 2, ny: 1, size: 10, reach: 40 }
+  const data = {
+    source: '',
+    rankLabels: ['なし', '0.5m未満'],
+    rankFloor: [0, 0.01],
+    scenarios: [{ id: 'a', river: '', location: '', scale: '', minutes: [60, 1440, 2880], frames: [[1, 1, 0, 1], null, [1, 2]], arrive: [0, 1, 2, 1], max: [1, 2] }],
+  }
+  it('24時間より後の時刻を落とし、その後に届くマスは届かない扱いにする', () => {
+    const tl = new Timeline(limitHours(data, 24), grid)
+    expect(tl.data.scenarios[0].minutes).toEqual([60, 1440])
+    expect(tl.arrival(0, 0, 0)).toEqual({ after: 0, by: 60 })
+    expect(tl.arrival(0, 10, 0)).toBeNull()
+  })
+})

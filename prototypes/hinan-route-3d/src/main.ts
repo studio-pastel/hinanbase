@@ -5,7 +5,7 @@ import type { Candidate, Graph, Plan, Polyline, Route, RouteKind } from './graph
 import { HOUSING_LABEL, MEMBER_LABEL, PHASES, SOURCES, stepsFor } from './guide'
 import type { Housing, Member } from './guide'
 import { DEPTH_BANDS, RANK_COLORS, Scene3D } from './scene'
-import { formatSpan, Timeline } from './timeline'
+import { formatSpan, limitHours, Timeline } from './timeline'
 import type { TimelineData } from './timeline'
 import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
@@ -86,6 +86,9 @@ let pinning = false
 const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 3, water: 0, waterAnim: false }
 
 // 浸水の時間変化（浸水ナビ）。minute は「破堤からの経過時間」、depart は歩きはじめた時刻
+/** 浸水の時間変化は、破堤からこの時間までを扱う */
+const TL_HOURS = 24
+let compassAz = 999
 let timeline: Timeline | null = null
 const tl = { on: false, scn: 0, minute: 720, depart: 720, playing: false, acc: 0, shown: -2 }
 
@@ -118,7 +121,7 @@ function applyTimeline() {
 }
 
 function arrivalText(a: { after: number; by: number } | null): string {
-  if (!a) return 'この想定では届かない'
+  if (!a) return `破堤から${TL_HOURS}時間までには届かない`
   return a.after === 0 ? `破堤から${formatSpan(a.by)}以内` : `破堤から${formatSpan(a.after)}〜${formatSpan(a.by)}の間`
 }
 
@@ -138,7 +141,7 @@ function arrivalBlock(r: Route): string {
   }).join('')
   return `<h3>堤防が切れてから水が届くまで（浸水ナビ）</h3>
     <dl class="summary">${rows}</dl>
-    <p class="note">この経路を歩く時間の目安は ${walk} です。上は、特定の地点の堤防が切れたという想定ごとの結果で、データは10分〜数時間おきのため幅で示しています。実際にどこが、いつ切れるかは分かりません。水が届くまでの時間を「余裕」と考えず、自治体の避難情報が出た時点で動いてください。</p>`
+    <p class="note">この経路を歩く時間の目安は ${walk} です。上は、特定の地点の堤防が切れたという想定ごとの結果で、データは10分〜3時間おきのため幅で示しています。破堤から${TL_HOURS}時間までを対象にしています。実際にどこが、いつ切れるかは分かりません。水が届くまでの時間を「余裕」と考えず、自治体の避難情報が出た時点で動いてください。</p>`
 }
 
 function speed() {
@@ -218,8 +221,10 @@ function draw(frame = true) {
 }
 
 /** 3Dの画面に重ねる、通りと交差点の名前 */
-function signsFor(r: Route, line: Polyline, nv: Nav): { x: number; y: number; text: string; kind: 'signal' | 'street' }[] {
-  const out: { x: number; y: number; text: string; kind: 'signal' | 'street' }[] = []
+function signsFor(r: Route, line: Polyline, nv: Nav): { x: number; y: number; text: string; kind: 'signal' | 'street' | 'turn' }[] {
+  const out: { x: number; y: number; text: string; kind: 'signal' | 'street' | 'turn' }[] = []
+  // 曲がる地点
+  for (const st of nv.steps) if (st.kind === 'left' || st.kind === 'right') out.push({ x: st.x, y: st.y, text: st.kind === 'left' ? '← 左へ' : '右へ →', kind: 'turn' })
   // 経路の近く（120m以内）の交差点
   for (const s of allSignals) {
     let near = false
@@ -637,7 +642,7 @@ function renderSim() {
       <button class="btn" id="tl-play">${tl.playing ? '止める' : '時間を進める'}</button>
       <button class="btn" id="tl-home">自宅に届く時刻へ</button>
     </div>
-    <p class="note">スライダーの時刻に家を出たとして歩きます。${esc(timeline.data.scenarios[tl.scn].location)} 地点の堤防が切れた、という1つの想定（${esc(timeline.data.scenarios[tl.scn].scale)}）で、実際にどこが、いつ切れるかは分かりません。データにあるのは深さの区分だけなので、<b>水面は各区分の下限の高さ</b>に描いています（0.5〜3m なら 0.5m）。時刻は10分〜数時間おきで、その間の変化は分かりません。</p>` : ''}` : ''}
+    <p class="note">スライダーの時刻に家を出たとして歩きます。${esc(timeline.data.scenarios[tl.scn].location)} 地点の堤防が切れた、という1つの想定（${esc(timeline.data.scenarios[tl.scn].scale)}）で、実際にどこが、いつ切れるかは分かりません。データにあるのは深さの区分だけなので、<b>水面は各区分の下限の高さ</b>に描いています（0.5〜3m なら 0.5m）。時刻は10分〜3時間おきで、その間の変化は分かりません。破堤から${TL_HOURS}時間までを扱い、それより後は表示していません。</p>` : ''}` : ''}
     ${water && !tlActive() ? `
     <h3>想定されている浸水の深さを重ねる</h3>
     <div class="row">
@@ -689,7 +694,7 @@ function renderSim() {
     }
     $('tl-home').onclick = () => {
       const a = settings.home ? timeline!.arrival(tl.scn, settings.home.x, settings.home.y) : null
-      if (!a) return toast('この想定では、自宅の地点に浸水は届きません')
+      if (!a) return toast(`この想定では、破堤から${TL_HOURS}時間までに自宅の地点へ浸水は届きません`)
       tl.playing = false
       setTlMinute(a.by)
     }
@@ -845,6 +850,7 @@ function renderAbout() {
   const nSurge = data.buildings.filter((b) => b[2] !== null).length
   const nWidth = data.roads.edges.filter((e) => e[6] !== null).length
   $('tab-about').innerHTML = `
+    <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
     <p class="lead">対象は<b>${meta.area}</b>です。3Dの街のデータがそろっている自治体に限って作っています。</p>
     <h3>使っているデータ</h3>
     <ul class="sources">${meta.sources.map((s) => `<li><b>${esc(s.what)}</b><br/>${esc(s.name)}（${esc(s.by)}、${esc(s.license)}）<small>${esc(s.via)}</small></li>`).join('')}
@@ -852,6 +858,7 @@ function renderAbout() {
       ${Object.keys(data.exterior).length ? `<li><b>避難場所の外観写真（${Object.keys(data.exterior).length}施設）</b><br/>Wikimedia Commons の写真を縮小して掲載<small>${Object.entries(data.exterior).map(([i, e]) => `${esc(data.shelters[Number(i)].name)}：<a href="${esc(e.page)}" target="_blank" rel="noopener">${esc(e.author)}</a>（${esc(e.license)}）`).join('／')}</small><small>外観写真のない施設は、航空写真だけを表示します。</small></li>` : ''}
       <li><b>避難場所の航空写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>登録地点を中心に切り出した航空写真です。地上から撮った写真ではありません。</small></li>
       <li><b>交差点の名前</b><br/>Overture Maps（OpenStreetMap 由来）の信号機の名前（ODbL 1.0）<small>名前の付いた信号機がある交差点だけです。</small></li>
+      <li><b>駅・橋・川の名前</b><br/>Overture Maps（OpenStreetMap 由来、ODbL 1.0）<small>名前の付いているものだけです。位置は駅の出入口や橋の端ではなく、おおよその中心です。</small></li>
       <li><b>歩く人のモデルと歩行の動き</b><br/>Microsoft Rocketbox Avatar Library（Microsoft、MIT License）</li>
       <li><b>地面と屋根の写真</b><br/>${esc(data.photo.source)}（国土地理院、国土地理院コンテンツ利用規約）<small>撮影の時期は場所によって異なり、いまの街並みと違うことがあります。</small></li>
       <li><b>町名の一覧と代表点</b><br/>Geolonia 住所データ（株式会社Geolonia、CC BY 4.0）<small>元データは国土交通省 位置参照情報ほか。</small></li>
@@ -863,7 +870,7 @@ function renderAbout() {
       <li>道路と地面の浸水深は、${meta.grid.reach}m以内にある建物の値の平均から求めています。道路そのものを測った値ではありません。</li>
       <li>道路 ${data.roads.edges.length.toLocaleString()}区間のうち、幅員の値があるのは ${nWidth}区間だけです。3D表示の道の太さは種別ごとの見た目で、実際の幅ではありません。</li>
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
-      <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。</li>
+      <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。破堤から${TL_HOURS}時間までを扱い、それより後に水が届く地点は「${TL_HOURS}時間までには届かない」と表示します。</li>
       <li>地面の高低差は表示していません。</li>
       <li>近くの建物は PLATEAU の外壁写真つきモデル（LOD2）です。遠くの建物と、LOD2 の無い建物は箱の形で、その外壁の色と窓は見た目のための模様です。</li>
       <li>建物の壁の白い線と濡れた色は、その場所の水面の高さです。歩く人の横の標尺は0.5mごとの赤白で、青い印がその地点の想定の深さです。</li>
@@ -985,6 +992,7 @@ function openOnboard(step: 1 | 2) {
   el.hidden = false
   if (step === 1) {
     el.innerHTML = `<div class="sheet">
+      <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
       <p class="stepno">1 / 3</p>
       <h1>お住まいの町を選んでください</h1>
       <p class="hint">この試作が対応しているのは${esc(data.meta.area)}です。</p>
@@ -1197,7 +1205,7 @@ async function runStory(kind: StoryKind) {
           await pause(0.55)
         }
         caption(
-          arr ? `ご自宅の地点には、${arrivalText(arr)}に水が届く想定です` : 'この想定では、ご自宅の地点に水は届きません',
+          arr ? `ご自宅の地点には、${arrivalText(arr)}に水が届く想定です` : `この想定では、破堤から${TL_HOURS}時間までに、ご自宅の地点へ水は届きません`,
           arr ? '水が届くまでの時間を「余裕」と考えず、自治体の避難情報が出た時点で動いてください。' : 'ほかの地点の堤防が切れた場合や、ほかの川の想定では、結果が変わります。',
         )
         await pause(5.5)
@@ -1242,7 +1250,8 @@ function openTutorial() {
   const el = $('tutorial')
   el.hidden = false
   el.innerHTML = `<div class="sheet">
-    <h1>使い方</h1>
+    <h1>使い方と注意</h1>
+    <p class="notice"><b>災害時は、自治体の公式情報に従ってください。</b>これは平常時に避難を考えるための試作で、公的な避難計画やハザードマップの代わりにはなりません。</p>
     <ol class="howto">
       <li><b>場所を選ぶ</b><span>町と番を選び、地図で自宅の建物をタップします。左上の場所の名前を押すと、いつでも選び直せます。</span></li>
       <li><b>右上のカード</b><span>最寄りの指定緊急避難場所です。航空写真、距離、徒歩の時間、注意点が出ます。矢印でほかの候補に切り替えられます。</span></li>
@@ -1251,7 +1260,7 @@ function openTutorial() {
       <li><b>街を動かす</b><span>スマートフォン：1本指で移動、2本指で回転・拡大。パソコン：ドラッグで移動、右ドラッグで回転、ホイールで拡大。</span></li>
       <li><b>くわしく</b><span>道案内の一覧、経路の注意点、浸水の時間変化、地震直後にすること、データの出典。</span></li>
     </ol>
-    <p class="note">これは試作で、公的な避難計画やハザードマップの代わりにはなりません。災害時は自治体の公式情報に従ってください。</p>
+    <p class="note">地図には、駅・橋・川・町の名前、交差点の名前（青い板）、曲がる地点（橙）を重ねています。右下の方位の印を押すと、北が上に戻ります。</p>
     <button class="btn primary" id="tut-close" type="button">閉じる</button>
   </div>`
   $('tut-close').onclick = () => {
@@ -1273,7 +1282,7 @@ async function main() {
   // 時間変化のデータは無くても他の機能は動かす
   try {
     const r = await fetch('./data/timeline.json')
-    if (r.ok) timeline = new Timeline((await r.json()) as TimelineData, data.meta.grid)
+    if (r.ok) timeline = new Timeline(limitHours((await r.json()) as TimelineData, TL_HOURS), data.meta.grid)
   } catch {
     timeline = null
   }
@@ -1281,6 +1290,12 @@ async function main() {
   scene = new Scene3D(canvas, data, $('labels'))
   $('loading').remove()
   allSignals = data.signals.map(([x, y, name]) => ({ x, y, name }))
+  scene.setPlaces([
+    ...data.stations.map(([x, y, text]) => ({ x, y, text, kind: 'station' as const })),
+    ...data.waters.map(([x, y, text]) => ({ x, y, text, kind: 'water' as const })),
+    ...data.bridges.map(([x, y, text]) => ({ x, y, text, kind: 'bridge' as const })),
+    ...data.towns.map((t) => ({ x: t.x, y: t.y, text: t.n, kind: 'town' as const })),
+  ])
   $('place').onclick = () => openOnboard(1)
   $('sheet-close').innerHTML = ICON.close
   $('sheet-close').onclick = closeSheet
@@ -1302,6 +1317,7 @@ async function main() {
   renderAbout()
   recompute()
   $('help').onclick = openTutorial
+  $('compass').onclick = () => scene.faceNorth()
   openOnboard(settings.home ? 2 : 1)
 
   let last = performance.now()
@@ -1324,6 +1340,11 @@ async function main() {
           if (b) b.textContent = '時間を進める'
         } else setTlMinute(mins[i + 1])
       }
+    }
+    const az = Math.round((scene.azimuth * 180) / Math.PI)
+    if (az !== compassAz) {
+      compassAz = az
+      ;($('compass').firstElementChild as HTMLElement).style.transform = `rotate(${az}deg)`
     }
     if (sim.line) {
       if (sim.playing) {

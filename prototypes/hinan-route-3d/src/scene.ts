@@ -43,6 +43,8 @@ function hash(i: number): number {
   return x - Math.floor(x)
 }
 
+export type PlaceKind = 'station' | 'bridge' | 'water' | 'town'
+
 export class Scene3D {
   readonly renderer: THREE.WebGLRenderer
   readonly scene = new THREE.Scene()
@@ -83,7 +85,8 @@ export class Scene3D {
   private get overview() {
     return this.cameraMode === 'free' || this.cameraMode === 'bird'
   }
-  private signs: { el: HTMLElement; pos: THREE.Vector3 }[] = []
+  private signs: { el: HTMLElement; pos: THREE.Vector3; hw: number }[] = []
+  private places: { el: HTMLElement; pos: THREE.Vector3; kind: PlaceKind; hw: number }[] = []
   private birdBearing: number | null = null
   private puck = (() => {
     const g = new THREE.Group()
@@ -181,7 +184,7 @@ export class Scene3D {
         void main(){ float h = clamp(normalize(vP).y, 0.0, 1.0); gl_FragColor = vec4(mix(horizon, top, pow(h, 0.55)), 1.0); }`,
     })
     const sky = new THREE.Mesh(geo, mat)
-    sky.renderOrder = -10
+    sky.renderOrder = -40
     sky.frustumCulled = false
     this.scene.add(sky)
     this.scene.background = new THREE.Color(HORIZON)
@@ -192,11 +195,36 @@ export class Scene3D {
     const g = this.data.meta.grid
     const w = g.nx * g.size
     const h = g.ny * g.size
-    const base = new THREE.Mesh(new THREE.PlaneGeometry(w + 9000, h + 9000), new THREE.MeshLambertMaterial({ color: '#8fa3ad' }))
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(w + 60000, h + 60000), new THREE.MeshLambertMaterial({ color: '#8fa3ad' }))
     base.rotation.x = -Math.PI / 2
     base.position.set(g.x0 + w / 2, -0.3, -(g.y0 + h / 2))
+    // 地面の板は重なっているので、奥行きで比べずに下から順に描く（遠くで縞にならないように）
+    const flat = (m: THREE.Mesh, order: number) => {
+      const mat = m.material as THREE.Material
+      mat.depthWrite = false
+      mat.depthTest = false
+      m.renderOrder = order
+    }
+    flat(base, -30)
     this.scene.add(base)
     const loader = new THREE.TextureLoader()
+    const wide = this.data.photo.wide
+    if (wide) {
+      const mat = new THREE.MeshLambertMaterial({ color: '#8fa3ad' })
+      loader.load(`./photo/${wide.file}`, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace
+        tex.anisotropy = 4
+        mat.map = tex
+        mat.color.set('#e4e7ea')
+        mat.needsUpdate = true
+        this.needsRender = true
+      })
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(wide.x1 - wide.x0, wide.y1 - wide.y0), mat)
+      m.rotation.x = -Math.PI / 2
+      m.position.set((wide.x0 + wide.x1) / 2, -0.15, -(wide.y0 + wide.y1) / 2)
+      flat(m, -29)
+      this.scene.add(m)
+    }
     for (const c of this.data.photo.chunks) {
       const mat = new THREE.MeshLambertMaterial({ color: '#d9d9d9' })
       this.loadPhoto(loader, c.file, (tex) => {
@@ -209,6 +237,7 @@ export class Scene3D {
       m.rotation.x = -Math.PI / 2
       m.position.set((c.x0 + c.x1) / 2, 0, -(c.y0 + c.y1) / 2)
       m.receiveShadow = true
+      flat(m, -28)
       this.scene.add(m)
     }
   }
@@ -876,7 +905,36 @@ export class Scene3D {
   }
 
   /** 通りと交差点の名前を、その場所に重ねて出す */
-  setSigns(list: { x: number; y: number; text: string; kind: 'signal' | 'street' }[]) {
+  /** 駅・橋・川・町の名前。場所を選ぶ前から出しておく */
+  setPlaces(list: { x: number; y: number; text: string; kind: PlaceKind }[]) {
+    for (const l of this.places) l.el.remove()
+    const order: PlaceKind[] = ['station', 'water', 'town', 'bridge']
+    this.places = [...list].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind)).map((s) => {
+      const el = document.createElement('div')
+      el.className = `place ${s.kind}`
+      el.textContent = s.text
+      el.style.display = 'none'
+      this.labelLayer.appendChild(el)
+      return { el, pos: new THREE.Vector3(s.x, s.kind === 'station' ? 4 : 0.5, -s.y), kind: s.kind, hw: s.text.length * 6.5 + (s.kind === 'station' ? 18 : 6) }
+    })
+    this.needsRender = true
+  }
+
+  /** 北が上になる向きからの、カメラの回転（ラジアン） */
+  get azimuth() {
+    return this.controls.getAzimuthalAngle()
+  }
+
+  /** 北を上に戻す（上から見る視点のときだけ） */
+  faceNorth() {
+    if (this.cameraMode !== 'free') return
+    const t = this.controls.target
+    const off = this.camera.position.clone().sub(t)
+    const flat = Math.hypot(off.x, off.z)
+    this.flyTo(new THREE.Vector3(t.x, this.camera.position.y, t.z + flat), t.clone(), 0.6)
+  }
+
+  setSigns(list: { x: number; y: number; text: string; kind: 'signal' | 'street' | 'turn' }[]) {
     for (const l of this.signs) l.el.remove()
     this.signs = list.map((s) => {
       const el = document.createElement('div')
@@ -884,7 +942,7 @@ export class Scene3D {
       el.textContent = s.text
       el.style.display = 'none'
       this.labelLayer.appendChild(el)
-      return { el, pos: new THREE.Vector3(s.x, s.kind === 'signal' ? 7 : 0.5, -s.y) }
+      return { el, pos: new THREE.Vector3(s.x, s.kind === 'signal' ? 7 : s.kind === 'turn' ? 3 : 0.5, -s.y), hw: s.text.length * 6.5 + 12 }
     })
     this.needsRender = true
   }
@@ -1208,31 +1266,58 @@ export class Scene3D {
     // 遠くから見るときは、かすみを遠ざける
     const fog = this.scene.fog as THREE.Fog
     const cd = this.camera.position.distanceTo(this.controls.target)
-    fog.near = Math.max(900, cd * 1.1)
-    fog.far = Math.max(6500, cd * 5)
+    fog.near = Math.max(900, cd * 1.6)
+    fog.far = Math.max(6500, cd * 7)
     this.updateShadow()
     this.renderer.render(this.scene, this.camera)
     const r = this.canvas.getBoundingClientRect()
-    for (const l of this.labels) {
-      const p = l.pos.clone().project(this.camera)
-      const show = this.overview && p.z < 1 && Math.abs(p.x) < 1.1 && Math.abs(p.y) < 1.1
-      l.el.style.display = show ? '' : 'none'
-      if (show) l.el.style.transform = `translate(-50%,-100%) translate(${((p.x + 1) / 2) * r.width}px,${((1 - p.y) / 2) * r.height}px)`
+    // 画面に置いた名前の範囲。あとから置くものは、重なるなら出さない
+    const taken: [number, number, number, number][] = []
+    const free = (x: number, y: number, hw: number, hh: number) => !taken.some((q) => Math.abs(q[0] - x) < q[2] + hw && Math.abs(q[1] - y) < q[3] + hh)
+    const v = new THREE.Vector3()
+    const project = (pos: THREE.Vector3): [number, number] | null => {
+      v.copy(pos).project(this.camera)
+      return v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05 ? [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height] : null
+    }
+    // 避難場所の名前。選んでいるものを先に置き、ほかは重なるなら少し上へ逃がす
+    const labels = [...this.labels].sort((a, b) => Number(b.el.classList.contains('selected')) - Number(a.el.classList.contains('selected')))
+    for (const l of labels) {
+      const p = this.overview ? project(l.pos) : null
+      l.el.style.display = p ? '' : 'none'
+      if (!p) continue
+      const hw = (l.el.textContent ?? '').length * 6.5 + 12
+      let y = p[1] - 12
+      for (let k = 0; k < 4 && !free(p[0], y, hw, 12); k++) y -= 26
+      taken.push([p[0], y, hw, 12])
+      l.el.style.transform = `translate(-50%,-50%) translate(${p[0]}px,${y}px)`
     }
     // 通りと交差点の名前。近くのものだけ出す
     const reach = this.cameraMode === 'free' ? Math.max(500, cd * 1.6) : this.cameraMode === 'bird' ? 520 : 130
-    const shown: [number, number][] = []
     for (const l of this.signs) {
-      const p = l.pos.clone().project(this.camera)
-      let show = p.z < 1 && Math.abs(p.x) < 1.05 && Math.abs(p.y) < 1.05 && this.camera.position.distanceTo(l.pos) < reach
-      const sx = ((p.x + 1) / 2) * r.width
-      const sy = ((1 - p.y) / 2) * r.height
-      // 名前どうしが重なるときは、先に置いたもの（交差点の名前が先）を残す
-      if (show && shown.some((q) => Math.abs(q[0] - sx) < 84 && Math.abs(q[1] - sy) < 20)) show = false
+      const p = this.camera.position.distanceTo(l.pos) < reach ? project(l.pos) : null
+      const show = !!p && free(p[0], p[1], l.hw, 10)
       l.el.style.display = show ? '' : 'none'
       if (show) {
-        shown.push([sx, sy])
-        l.el.style.transform = `translate(-50%,-50%) translate(${sx}px,${sy}px)`
+        taken.push([p![0], p![1], l.hw, 10])
+        l.el.style.transform = `translate(-50%,-50%) translate(${p![0]}px,${p![1]}px)`
+      }
+    }
+    // 駅・橋・川・町の名前。引いているときは町と川と駅、寄ると橋も出す
+    const t = this.controls.target
+    for (const l of this.places) {
+      let on = false
+      if (this.cameraMode === 'free') {
+        on = l.kind === 'station' ? cd < 3600 : l.kind === 'bridge' ? cd < 1500 : l.kind === 'town' ? cd > 500 && cd < 5200 : true
+        on &&= this.camera.position.distanceTo(l.pos) < Math.max(700, cd * 2.4)
+      } else if (this.cameraMode === 'bird') {
+        on = l.kind !== 'town' && Math.hypot(l.pos.x - t.x, l.pos.z - t.z) < 420
+      }
+      const p = on ? project(l.pos) : null
+      const show = !!p && free(p[0], p[1], l.hw, 10)
+      l.el.style.display = show ? '' : 'none'
+      if (show) {
+        taken.push([p![0], p![1], l.hw, 10])
+        l.el.style.transform = `translate(-50%,-50%) translate(${p![0]}px,${p![1]}px)`
       }
     }
   }

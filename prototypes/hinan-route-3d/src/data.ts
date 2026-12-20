@@ -36,9 +36,18 @@ export async function loadData(): Promise<AppData> {
   }
   // 交差点の名前は無くても動かす
   let signals: AppData['signals'] = []
+  let stations: AppData['stations'] = []
+  let bridges: AppData['bridges'] = []
+  let waters: AppData['waters'] = []
   try {
     const r = await fetch('./data/places.json')
-    if (r.ok) signals = (await r.json()).signals
+    if (r.ok) {
+      const j = await r.json()
+      signals = j.signals ?? []
+      stations = j.stations ?? []
+      bridges = j.bridges ?? []
+      waters = j.waters ?? []
+    }
   } catch {
     signals = []
   }
@@ -50,7 +59,7 @@ export async function loadData(): Promise<AppData> {
   } catch {
     exterior = {}
   }
-  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals, exterior }
+  return { meta, buildings, roads, shelters, water, depth: { flood, surge }, photo, towns, lod2, signals, stations, bridges, waters, exterior }
 }
 
 /** その地点の想定浸水深(m)。近くに値を持つ建物が無い地点は null（0 ではない） */

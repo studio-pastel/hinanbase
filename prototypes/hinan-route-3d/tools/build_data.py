@@ -182,7 +182,76 @@ if (SRC / "infra.parquet").exists():
             groups.append([nm, x, y, 1])
     signals = [[round(gx_ / k, 1), round(gy_ / k, 1), nm] for nm, gx_, gy_, k in groups]
     print("名前のある交差点", len(signals))
-(OUT / "places.json").write_text(json.dumps({"signals": signals}, ensure_ascii=False, separators=(",", ":")))
+
+# ---------------------------------------------------------------- 駅・橋・川の名前（地図に重ねる文字）
+# 名前の付いているものだけ。同じ名前で近いものは1か所にまとめる
+from shapely.geometry import box as _box
+
+_clip = _box(*BBOX)
+
+
+def _merge(items, gap):
+    groups = []
+    for nm, x, y in items:
+        for grp in groups:
+            if grp[0] == nm and math.hypot(grp[1] / grp[3] - x, grp[2] / grp[3] - y) < gap:
+                grp[1] += x; grp[2] += y; grp[3] += 1
+                break
+        else:
+            groups.append([nm, x, y, 1])
+    return [[round(gx_ / k, 1), round(gy_ / k, 1), nm] for nm, gx_, gy_, k in groups]
+
+
+def _clean(nm):
+    nm = (nm or "").split(" (")[0].split("〈")[0].strip()
+    return nm if nm and ";" not in nm and len(nm) <= 12 else None
+
+
+stations, bridges, waters = [], [], []
+if (SRC / "infra.parquet").exists():
+    st_raw, br_raw = [], []
+    for cls, names, g in read("infra.parquet", ["class", "names", "geometry"]):
+        nm = _clean((names or {}).get("primary"))
+        if not nm:
+            continue
+        geom = wkb.loads(bytes(g))
+        if not geom.intersects(_clip):
+            continue
+        c = geom.intersection(_clip).centroid if geom.geom_type != "Point" else geom
+        if c.is_empty:
+            continue
+        x, y = to_xy(c.x, c.y)
+        if cls in ("subway_station", "railway_station"):
+            st_raw.append((nm if nm.endswith("駅") else nm + "駅", x, y))
+        elif cls == "bridge" and nm.endswith("橋") and not nm.endswith("歩道橋"):
+            br_raw.append((nm, x, y))
+    stations = _merge(st_raw, 450)
+    bridges = _merge(br_raw, 300)
+if (SRC / "water.parquet").exists():
+    wt_raw = []
+    for sub, names, g in read("water.parquet", ["subtype", "names", "geometry"]):
+        nm = _clean((names or {}).get("primary"))
+        if not nm or sub not in ("river", "canal"):
+            continue
+        part = wkb.loads(bytes(g)).intersection(_clip)
+        if part.is_empty:
+            continue
+        pieces = list(part.geoms) if hasattr(part, "geoms") else [part]
+        for q in pieces:
+            if q.geom_type == "LineString":
+                # 長い川は、およそ900mおきに名前を置く
+                ln = q.length * 100000
+                k = max(1, int(ln // 900))
+                for i in range(k):
+                    c = q.interpolate((i + 0.5) / k, normalized=True)
+                    wt_raw.append((nm, *to_xy(c.x, c.y)))
+            elif q.geom_type == "Polygon":
+                c = q.representative_point()
+                wt_raw.append((nm, *to_xy(c.x, c.y)))
+    waters = _merge(wt_raw, 600)
+print("駅", len(stations), "橋", len(bridges), "川・運河", len(waters))
+(OUT / "places.json").write_text(json.dumps({"signals": signals, "stations": stations, "bridges": bridges, "waters": waters},
+                                            ensure_ascii=False, separators=(",", ":")))
 
 # ---------------------------------------------------------------- 道路
 WALK_EXCLUDE = {"motorway", "trunk_link", "motorway_link"}

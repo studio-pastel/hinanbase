@@ -22,15 +22,6 @@ button { cursor: pointer; }
 svg { width: 20px; height: 20px; flex: none; }
 #app { display: flex; flex-direction: column; height: 100dvh; }
 
-/* ---- 最上部の注意書き */
-#banner {
-  background: var(--ink); color: #fff; font-size: 12px; line-height: 1.4;
-  padding: calc(5px + env(safe-area-inset-top)) 12px 5px; display: flex; align-items: center; gap: 0.6em;
-}
-#banner strong { font-weight: 700; }
-#banner span { opacity: 0.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-#help { margin-left: auto; font-size: 12px; color: #fff; background: rgba(255, 255, 255, 0.14); border: 0; border-radius: 999px; padding: 3px 11px; white-space: nowrap; }
-
 /* ---- 3Dの画面と、その上に重ねるもの */
 main { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #dfe9f1; }
 #canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
@@ -44,6 +35,22 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 /* 交差点の名前は、道路の交差点名標識に寄せた青い板 */
 .sign.signal { background: #1d4ed8; color: #fff; font-size: 11.5px; padding: 1px 8px; border-radius: 4px; border: 1.5px solid #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35); }
 .sign.street { color: #1e293b; font-size: 12px; letter-spacing: 0.08em; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff, 0 0 6px #fff; }
+/* 曲がる地点 */
+.sign.turn { background: #f59e0b; color: #1f1300; font-size: 12px; padding: 1px 8px; border-radius: 999px; border: 1.5px solid #fff; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.35); }
+/* 駅・橋・川・町の名前 */
+.place { position: absolute; left: 0; top: 0; white-space: nowrap; font-weight: 700; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff, 0 0 6px #fff; }
+.place.station { font-size: 12px; color: #0f172a; background: #fff; text-shadow: none; padding: 1px 7px 1px 5px; border-radius: 4px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.3); }
+.place.station::before { content: ''; display: inline-block; width: 8px; height: 8px; margin-right: 5px; border-radius: 2px; background: #0f172a; }
+.place.water { font-size: 12px; color: #1d4ed8; font-style: italic; letter-spacing: 0.12em; }
+.place.bridge { font-size: 11px; color: #475569; }
+.place.town { font-size: 13px; color: #334155; letter-spacing: 0.14em; font-weight: 800; }
+/* 方位と使い方 */
+#tools { display: flex; justify-content: flex-end; gap: 8px; pointer-events: none !important; }
+#tools button { pointer-events: auto; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--glass); box-shadow: var(--shadow); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); font-weight: 800; font-size: 15px; color: var(--ink); display: grid; place-items: center; position: relative; }
+#compass svg { width: 26px; height: 26px; }
+#compass span { position: absolute; font-size: 9px; top: 1px; left: 50%; transform: translateX(-50%); color: #dc2626; display: none; }
+.notice { margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: #fff7ed; border: 1px solid #fdba74; color: #7c2d12; font-size: 13px; line-height: 1.6; }
+.notice b { display: block; font-size: 14px; }
 #loading { position: absolute; inset: 0; z-index: 30; display: grid; place-items: center; background: #dfe9f1; color: var(--sub); padding: 24px; text-align: center; }
 #toast {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 25; background: rgba(15, 23, 42, 0.92); color: #fff;
@@ -51,7 +58,7 @@ main { position: relative; flex: 1; min-height: 0; overflow: hidden; background:
 }
 #app.underwater main::after { content: ''; position: absolute; inset: 0; background: rgba(20, 70, 130, 0.35); pointer-events: none; }
 
-#top { position: absolute; inset: 10px 10px auto 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; z-index: 4; }
+#top { position: absolute; inset: calc(10px + env(safe-area-inset-top)) 10px auto 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; pointer-events: none; z-index: 4; }
 #top > * { pointer-events: auto; }
 #left { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; max-width: 340px; pointer-events: none; }
 #left > * { pointer-events: auto; }
@@ -235,7 +242,7 @@ body.pinning #labels { display: none; }
 
 /* ---- スマートフォン：カードは上に横長で、道案内はその下 */
 @media (max-width: 720px) {
-  #top { flex-direction: column; align-items: stretch; gap: 8px; inset: 8px 8px auto 8px; }
+  #top { flex-direction: column; align-items: stretch; gap: 8px; inset: calc(8px + env(safe-area-inset-top)) 8px auto 8px; }
   #card { order: -1; width: 100%; display: grid; grid-template-columns: 112px 1fr; }
   #card .photo { aspect-ratio: auto; height: 100%; min-height: 104px; }
   #card .photo span { left: 5px; right: auto; font-size: 9px; }
@@ -254,5 +261,4 @@ body.pinning #labels { display: none; }
   #nav .next b { font-size: 18px; }
   #bottom { left: 8px; right: 8px; bottom: calc(8px + env(safe-area-inset-bottom)); }
   #sheet { top: auto; left: 0; right: 0; bottom: 0; width: 100%; max-width: 100%; height: 84%; border-radius: 22px 22px 0 0; }
-  #banner span { display: none; }
 }

@@ -62,6 +62,10 @@ export interface AppData {
   lod2: Lod2 | null
   /** 名前のある交差点（信号機の名前）。[x, y, 名前] */
   signals: [number, number, string][]
+  /** 地図に重ねる名前（駅・橋・川）。[x, y, 名前] */
+  stations: [number, number, string][]
+  bridges: [number, number, string][]
+  waters: [number, number, string][]
   /** 避難場所の外観写真（ある施設だけ）。キーは shelters.json の並び順の番号 */
   exterior: Record<string, ExteriorPhoto>
 }
@@ -87,6 +91,8 @@ export interface Photo {
   source: string
   zoom: number
   chunks: { file: string; x0: number; x1: number; y0: number; y1: number }[]
+  /** 範囲の外まで覆う粗い写真（引いて見たとき用） */
+  wide?: { file: string; x0: number; x1: number; y0: number; y1: number }
 }
 
 export interface Town {
