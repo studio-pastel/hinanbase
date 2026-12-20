@@ -1,7 +1,7 @@
 // 一度開いたあとは、通信できなくても動くようにする。
 // 同じ場所から配るファイルだけを保存し、通信できるときは新しいものに置き換える。
-const CACHE = 'hinan-route-3d-v2'
-const DATA = ['meta.json', 'buildings.json', 'roads.json', 'shelters.json', 'water.json', 'depth_flood.json', 'depth_surge.json']
+const CACHE = 'hinan-route-3d-v3'
+const DATA = ['meta.json', 'buildings.json', 'roads.json', 'shelters.json', 'water.json', 'depth_flood.json', 'depth_surge.json', 'timeline.json']
 
 self.addEventListener('install', (e) => {
   e.waitUntil(

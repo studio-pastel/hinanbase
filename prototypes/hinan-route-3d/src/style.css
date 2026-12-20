@@ -120,3 +120,5 @@ button:focus-visible, select:focus-visible, input:focus-visible { outline: 3px s
 
 #view.underwater::after { content: ''; position: absolute; inset: 0; background: rgba(20, 70, 130, 0.35); pointer-events: none; }
 #legend[hidden], #hud[hidden] { display: none; }
+
+output { font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; }

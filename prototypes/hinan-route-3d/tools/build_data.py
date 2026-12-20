@@ -342,6 +342,8 @@ meta = {
          "license": "国土地理院コンテンツ利用規約", "via": "mghs15/skhb-20231213-data を加工"},
         {"what": "道路・橋・水域", "name": "Overture Maps 2026-12-16.0（OpenStreetMap 由来）",
          "by": "© OpenStreetMap contributors, Overture Maps Foundation", "license": "ODbL 1.0", "via": "対象範囲を抽出して加工"},
+        {"what": "堤防が切れたあとの時間ごとの浸水", "name": "浸水ナビ（地点別浸水シミュレーション検索システム）",
+         "by": "国土地理院", "license": "国土地理院コンテンツ利用規約", "via": "荒川右岸 20.00k・21.00k 地点の時系列タイルを加工"},
     ],
 }
 sep = (",", ":")

@@ -4,7 +4,9 @@ import { buildGraph, formatMinutes, plan, pointAt, SPEEDS, toPolyline } from './
 import type { Candidate, Graph, Plan, Polyline, Route, RouteKind } from './graph'
 import { HOUSING_LABEL, MEMBER_LABEL, PHASES, SOURCES, stepsFor } from './guide'
 import type { Housing, Member } from './guide'
-import { DEPTH_BANDS, Scene3D } from './scene'
+import { DEPTH_BANDS, RANK_COLORS, Scene3D } from './scene'
+import { formatSpan, Timeline } from './timeline'
+import type { TimelineData } from './timeline'
 import type { CameraMode } from './scene'
 import { MODE_LABEL } from './types'
 import type { AppData, Mode } from './types'
@@ -47,6 +49,62 @@ let picking = false
 // シミュレーションの状態
 const sim = { line: null as Polyline | null, dist: 0, playing: false, rate: 20, water: 0, waterAnim: false }
 
+// 浸水の時間変化（浸水ナビ）。minute は「破堤からの経過時間」、depart は歩きはじめた時刻
+let timeline: Timeline | null = null
+const tl = { on: false, scn: 0, minute: 720, depart: 720, playing: false, acc: 0, shown: -2 }
+
+function tlActive(): boolean {
+  return tl.on && !!timeline && settings.mode === 'flood'
+}
+
+/** いま表示している時刻。歩いている間は、出発時刻に歩いた時間を足す */
+function tlNow(): number {
+  const r = activeRoute()
+  if (!sim.line || !r) return tl.minute
+  return tl.depart + Math.max(0, sim.dist - simStart(r)) / speed().mps / 60
+}
+
+function applyTimeline() {
+  if (!tlActive()) {
+    if (tl.shown !== -2) {
+      scene.setRanks(null, [])
+      tl.shown = -2
+      renderLegend()
+    }
+    return
+  }
+  const i = timeline!.frameAt(tl.scn, tlNow())
+  if (i === tl.shown) return
+  const n = data.meta.grid.nx * data.meta.grid.ny
+  scene.setRanks(i < 0 ? new Uint8Array(n) : timeline!.frame(tl.scn, i), timeline!.data.rankFloor)
+  if (tl.shown === -2) renderLegend()
+  tl.shown = i
+}
+
+function arrivalText(a: { after: number; by: number } | null): string {
+  if (!a) return 'この想定では届かない'
+  return a.after === 0 ? `破堤から${formatSpan(a.by)}以内` : `破堤から${formatSpan(a.after)}〜${formatSpan(a.by)}の間`
+}
+
+function arrivalBlock(r: Route): string {
+  if (!timeline || settings.mode !== 'flood' || !settings.home) return ''
+  const walk = formatMinutes(r.length, speed().mps)
+  const rows = timeline.data.scenarios.map((sc, s) => {
+    const home = timeline!.arrival(s, settings.home!.x, settings.home!.y)
+    const dest = timeline!.arrival(s, r.shelter.x, r.shelter.y)
+    let first: { after: number; by: number } | null = null
+    for (const leg of r.legs) for (const p of leg.pts) {
+      const a = timeline!.arrival(s, p[0], p[1])
+      if (a && (!first || a.by < first.by)) first = a
+    }
+    return `<dt>${esc(sc.location)} の堤防が切れた場合（${esc(sc.scale)}）</dt>
+      <dd>自宅：${arrivalText(home)}<br/>経路で最も早い地点：${arrivalText(first)}<br/>避難場所：${arrivalText(dest)}</dd>`
+  }).join('')
+  return `<h3>堤防が切れてから水が届くまで（浸水ナビ）</h3>
+    <dl class="summary">${rows}</dl>
+    <p class="note">この経路を歩く時間の目安は ${walk} です。上は、特定の地点の堤防が切れたという想定ごとの結果で、データは10分〜数時間おきのため幅で示しています。実際にどこが、いつ切れるかは分かりません。水が届くまでの時間を「余裕」と考えず、自治体の避難情報が出た時点で動いてください。</p>`
+}
+
 function speed() {
   return SPEEDS.find((s) => s.id === settings.speed) ?? SPEEDS[0]
 }
@@ -85,6 +143,7 @@ function recompute() {
     if (selected >= (current?.candidates.length ?? 0)) selected = 0
   }
   scene.setMode(settings.mode)
+  applyTimeline()
   draw()
   renderRoute()
   renderSim()
@@ -134,7 +193,8 @@ function renderRoute() {
   let body = ''
   if (!settings.home) {
     body = `<p class="lead">地図をタップして、自宅の位置を選んでください。</p>
-      <p><button class="btn" id="sample">サンプル地点（勝どき）で試す</button></p>`
+      <div class="row"><button class="btn" id="sample">サンプル（勝どき）</button><button class="btn" id="sample2">サンプル（日本橋浜町）</button></div>
+      <p class="hint">勝どきは高潮、日本橋浜町は洪水（荒川の堤防が切れた場合の時間変化）を試すのに向いています。</p>`
   } else if (!current) {
     body = '<p class="lead">近くに道路データがありません。別の地点を選んでください。</p>'
   } else if (!current.candidates.length) {
@@ -162,6 +222,7 @@ function renderRoute() {
         <p class="big">${m(r.length)}<span>徒歩 約${formatMinutes(r.length, speed().mps)}</span></p>
         <p class="hint">${esc(c.shelter.addr)}${c.shelter.note ? `／${esc(c.shelter.note)}` : ''}</p>
         ${summaryRows(r)}
+        ${arrivalBlock(r)}
         <button class="btn primary" id="go-sim">この道を3Dで歩いてみる</button>
       </div>`
   }
@@ -218,6 +279,11 @@ function renderRoute() {
   }
   const sample = document.getElementById('sample')
   if (sample) sample.onclick = () => setHome(toLocal(data.meta, 139.7772, 35.6578))
+  const sample2 = document.getElementById('sample2')
+  if (sample2) sample2.onclick = () => {
+    settings.mode = 'flood'
+    setHome(toLocal(data.meta, 139.7905, 35.687))
+  }
   const go = document.getElementById('go-sim')
   if (go) go.onclick = () => {
     showTab('sim')
@@ -254,6 +320,8 @@ function startSim() {
   sim.line = toPolyline(r)
   sim.dist = simStart(r)
   sim.playing = true
+  tl.depart = tl.minute
+  tl.playing = false
   if (scene.cameraMode === 'free') scene.setCameraMode('follow')
   renderSim()
 }
@@ -327,7 +395,21 @@ function renderSim() {
       <span class="lbl">視点</span>
       <div class="seg">${cams.map(([k, t]) => `<button data-cam="${k}" aria-pressed="${scene.cameraMode === k}">${t}</button>`).join('')}</div>
     </div>
-    ${water ? `
+    ${timeline && settings.mode === 'flood' ? `
+    <h3>堤防が切れたあとの時間の経過（浸水ナビ）</h3>
+    <label class="check"><input type="checkbox" id="tl-on" ${tl.on ? 'checked' : ''}/> 時間ごとの浸水のひろがりを表示する</label>
+    ${tl.on ? `
+    <div class="row"><label>想定 <select id="tl-scn">${timeline.data.scenarios.map((sc, i) => `<option value="${i}" ${i === tl.scn ? 'selected' : ''}>${esc(sc.location)} の堤防が切れた場合</option>`).join('')}</select></label></div>
+    <div class="row">
+      <input type="range" id="tl-time" min="0" max="${timeline.data.scenarios[tl.scn].minutes.length - 1}" value="${Math.max(0, timeline.frameAt(tl.scn, tl.minute))}" aria-label="破堤からの経過時間" />
+      <output id="tl-out">破堤から${formatSpan(tl.minute)}</output>
+    </div>
+    <div class="row">
+      <button class="btn" id="tl-play">${tl.playing ? '止める' : '時間を進める'}</button>
+      <button class="btn" id="tl-home">自宅に届く時刻へ</button>
+    </div>
+    <p class="note">スライダーの時刻に家を出たとして歩きます。${esc(timeline.data.scenarios[tl.scn].location)} 地点の堤防が切れた、という1つの想定（${esc(timeline.data.scenarios[tl.scn].scale)}）で、実際にどこが、いつ切れるかは分かりません。データにあるのは深さの区分だけなので、<b>水面は各区分の下限の高さ</b>に描いています（0.5〜3m なら 0.5m）。時刻は10分〜数時間おきで、その間の変化は分かりません。</p>` : ''}` : ''}
+    ${water && !tlActive() ? `
     <h3>想定されている浸水の深さを重ねる</h3>
     <div class="row">
       <input type="range" id="water" min="0" max="100" value="${Math.round(sim.water * 100)}" aria-label="水位（想定最大に対する割合）" />
@@ -368,7 +450,42 @@ function renderSim() {
     scene.setCameraMode(b.dataset.cam as CameraMode)
     el.querySelectorAll('[data-cam]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)))
   }))
-  if (water) {
+  const tlOn = document.getElementById('tl-on') as HTMLInputElement | null
+  if (tlOn) tlOn.onchange = () => {
+    tl.on = tlOn.checked
+    tl.playing = false
+    if (tl.on) setWater(0)
+    applyTimeline()
+    renderSim()
+  }
+  const tlTime = document.getElementById('tl-time') as HTMLInputElement | null
+  if (tlTime && timeline) {
+    const sc = timeline.data.scenarios[tl.scn]
+    tlTime.oninput = () => {
+      tl.playing = false
+      setTlMinute(sc.minutes[Number(tlTime.value)])
+    }
+    $<HTMLSelectElement>('tl-scn').onchange = (e) => {
+      tl.scn = Number((e.target as HTMLSelectElement).value)
+      tl.shown = -1
+      applyTimeline()
+      renderSim()
+    }
+    $('tl-play').onclick = () => {
+      tl.playing = !tl.playing
+      if (tl.playing && sim.line) {
+        sim.playing = false
+      }
+      $('tl-play').textContent = tl.playing ? '止める' : '時間を進める'
+    }
+    $('tl-home').onclick = () => {
+      const a = settings.home ? timeline!.arrival(tl.scn, settings.home.x, settings.home.y) : null
+      if (!a) return toast('この想定では、自宅の地点に浸水は届きません')
+      tl.playing = false
+      setTlMinute(a.by)
+    }
+  }
+  if (water && !tlActive()) {
     const w = $<HTMLInputElement>('water')
     w.oninput = () => {
       sim.waterAnim = false
@@ -383,6 +500,19 @@ function renderSim() {
       setWater(0)
     }
   }
+}
+
+/** 表示する時刻（破堤からの分）を変える。歩いている途中なら、その時刻に出発したことにする */
+function setTlMinute(minute: number) {
+  const r = activeRoute()
+  const walked = sim.line && r ? Math.max(0, sim.dist - simStart(r)) / speed().mps / 60 : 0
+  tl.minute = minute
+  tl.depart = minute - walked
+  applyTimeline()
+  const o = document.getElementById('tl-out')
+  if (o) o.textContent = `破堤から${formatSpan(minute)}`
+  const t = document.getElementById('tl-time') as HTMLInputElement | null
+  if (t && timeline) t.value = String(Math.max(0, timeline.frameAt(tl.scn, minute)))
 }
 
 function setWater(level: number) {
@@ -410,12 +540,17 @@ function updateHud() {
     if (name) tags.push(`<em>${esc(name)}</em>`)
   }
   let depth = ''
-  if (settings.mode === 'flood' || settings.mode === 'surge') {
+  if (tlActive()) {
+    applyTimeline()
+    const now = tlNow()
+    const rank = timeline!.rankAt(tl.scn, timeline!.frameAt(tl.scn, now), p.x, p.y)
+    depth = `<div class="depth">破堤から ${formatSpan(now)}<br/>この地点の浸水 <b>${timeline!.data.rankLabels[rank]}</b></div>`
+  } else if (settings.mode === 'flood' || settings.mode === 'surge') {
     const d = depthAt(data, settings.mode, p.x, p.y)
     depth = `<div class="depth">この地点の想定浸水深 <b>${d === null ? 'データなし' : `${d.toFixed(1)}m`}</b>${d === null ? '' : `<span>${depthWords(d)}</span>`}</div>`
   }
   const dHere = depthAt(data, settings.mode, p.x, p.y)
-  const under = scene.cameraMode !== 'free' && dHere !== null && dHere * sim.water > scene.eyeHeight
+  const under = !tlActive() && scene.cameraMode !== 'free' && dHere !== null && dHere * sim.water > scene.eyeHeight
   $('view').classList.toggle('underwater', under)
   if (under) tags.unshift('<em class="warn">視点が水面より下です</em>')
   const sec = sim.dist / speed().mps
@@ -490,6 +625,7 @@ function renderAbout() {
       <li>道路と地面の浸水深は、${meta.grid.reach}m以内にある建物の値の平均から求めています。道路そのものを測った値ではありません。</li>
       <li>道路 ${data.roads.edges.length.toLocaleString()}区間のうち、幅員の値があるのは ${nWidth}区間だけです。3D表示の道の太さは種別ごとの見た目で、実際の幅ではありません。</li>
       <li>指定緊急避難場所は2023年12月時点のデータです。その後の変更は反映されていません。登録のない自治体もあります。</li>
+      <li>時間ごとの浸水のひろがりは、浸水ナビ（国土地理院）の、荒川の堤防が切れた場合の想定です。建物の色に使っている洪水の想定（隅田川・神田川など）とは別の川の想定で、深さは区分（0.5m未満、0.5〜3m など）でしか分かりません。</li>
       <li>地面の高低差は表示していません。</li>
     </ul>
     <h3>歩く速さ</h3>
@@ -498,6 +634,11 @@ function renderAbout() {
 }
 
 function renderLegend() {
+  if (tlActive()) {
+    const sc = timeline!.data.scenarios[tl.scn]
+    $('legend').innerHTML = `<b>${esc(sc.location)} の堤防が切れた場合（浸水ナビ）</b>${timeline!.data.rankLabels.slice(1).map((l, i) => `<span><i style="background:${RANK_COLORS[i + 1]}"></i>${l}</span>`).join('')}`
+    return
+  }
   const water = settings.mode === 'flood' || settings.mode === 'surge'
   $('legend').innerHTML = water
     ? `<b>${MODE_LABEL[settings.mode]}の想定浸水深</b>${DEPTH_BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}<span><i style="background:#c9c9c9"></i>データなし</span>`
@@ -523,6 +664,13 @@ async function main() {
     return
   }
   graph = buildGraph(data.roads, data.meta.roadClasses)
+  // 時間変化のデータは無くても他の機能は動かす
+  try {
+    const r = await fetch('./data/timeline.json')
+    if (r.ok) timeline = new Timeline((await r.json()) as TimelineData, data.meta.grid)
+  } catch {
+    timeline = null
+  }
   const canvas = $<HTMLCanvasElement>('canvas')
   scene = new Scene3D(canvas, data, $('labels'))
   $('loading').remove()
@@ -552,6 +700,19 @@ async function main() {
       setWater(sim.water + dt / 8)
       if (sim.water >= 1) sim.waterAnim = false
     }
+    if (tl.playing && tlActive()) {
+      tl.acc += dt
+      if (tl.acc > 0.7) {
+        tl.acc = 0
+        const mins = timeline!.data.scenarios[tl.scn].minutes
+        const i = timeline!.frameAt(tl.scn, tl.minute)
+        if (i >= mins.length - 1) {
+          tl.playing = false
+          const b = document.getElementById('tl-play')
+          if (b) b.textContent = '時間を進める'
+        } else setTlMinute(mins[i + 1])
+      }
+    }
     if (sim.line) {
       if (sim.playing) {
         sim.dist += speed().mps * sim.rate * dt
@@ -571,7 +732,7 @@ async function main() {
 
   if ('serviceWorker' in navigator && import.meta.env.PROD) navigator.serviceWorker.register('./sw.js').catch(() => {})
   // 動作確認用
-  ;(window as unknown as Record<string, unknown>).__app = { scene, sim, settings, setHome, data }
+  ;(window as unknown as Record<string, unknown>).__app = { scene, sim, settings, setHome, data, tl }
 }
 
 main()

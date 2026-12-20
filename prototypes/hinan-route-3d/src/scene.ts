@@ -14,6 +14,8 @@ export const DEPTH_BANDS = [
   { max: 10, color: '#FF9191', label: '5〜10m' },
   { max: Infinity, color: '#F285C9', label: '10m以上' },
 ]
+/** 区分の番号（0=浸水なし, 1=0.5m未満 … 6=20m以上）ごとの色 */
+export const RANK_COLORS = ['#ffffff', '#F7F5A9', '#FFD8C0', '#FFB7B7', '#FF9191', '#F285C9', '#DC7ADC']
 const NEUTRAL = new THREE.Color('#e9e6df')
 const NO_DATA = new THREE.Color('#c9c9c9')
 
@@ -39,6 +41,8 @@ export class Scene3D {
   private buildingColors: Record<'neutral' | 'flood' | 'surge', THREE.BufferAttribute> = {} as never
   private waterMeshes: Partial<Record<'flood' | 'surge', THREE.Mesh>> = {}
   private waterUniform = { uLevel: { value: 0 } }
+  private rankMesh: THREE.Mesh | null = null
+  private timelineOn = false
   private routeGroup = new THREE.Group()
   private routeMat: THREE.MeshBasicMaterial | null = null
   private markerGroup = new THREE.Group()
@@ -307,20 +311,105 @@ export class Scene3D {
   // ---------------------------------------------------------------- 表示の切り替え
   setMode(mode: Mode) {
     this.mode = mode
-    const key = mode === 'flood' || mode === 'surge' ? mode : 'neutral'
+    const key = !this.timelineOn && (mode === 'flood' || mode === 'surge') ? mode : 'neutral'
     this.buildingMesh.geometry.setAttribute('color', this.buildingColors[key])
     for (const k of ['flood', 'surge'] as const) {
       const m = this.waterMeshes[k]
       if (m) m.visible = false
     }
-    if (mode === 'flood' || mode === 'surge') this.waterMesh(mode).visible = this.waterUniform.uLevel.value > 0
+    if (!this.timelineOn && (mode === 'flood' || mode === 'surge')) this.waterMesh(mode).visible = this.waterUniform.uLevel.value > 0
     this.needsRender = true
   }
 
   /** 水位。0=水なし, 1=想定されている最大の浸水深 */
   setWaterLevel(level: number) {
     this.waterUniform.uLevel.value = level
-    if (this.mode === 'flood' || this.mode === 'surge') this.waterMesh(this.mode).visible = level > 0
+    if (!this.timelineOn && (this.mode === 'flood' || this.mode === 'surge')) this.waterMesh(this.mode).visible = level > 0
+    this.needsRender = true
+  }
+
+  /**
+   * 時刻ごとの浸水深の区分を水面として描く（浸水ナビ）。null で消す。
+   * 区分には深さの幅しかないので、水面は各区分の下限の高さに描く。
+   */
+  setRanks(ranks: Uint8Array | null, floor: number[]) {
+    if (!ranks) {
+      if (this.rankMesh) this.rankMesh.visible = false
+      if (this.timelineOn) {
+        this.timelineOn = false
+        this.setMode(this.mode)
+      }
+      this.needsRender = true
+      return
+    }
+    const g = this.data.meta.grid
+    if (!this.rankMesh) {
+      const n = g.nx * g.ny
+      const pos = new Float32Array(n * 3)
+      for (let j = 0; j < g.ny; j++) {
+        for (let i = 0; i < g.nx; i++) {
+          const k = j * g.nx + i
+          pos[k * 3] = g.x0 + i * g.size
+          pos[k * 3 + 2] = -(g.y0 + j * g.size)
+        }
+      }
+      const idx: number[] = []
+      for (let j = 0; j < g.ny - 1; j++) {
+        for (let i = 0; i < g.nx - 1; i++) {
+          const a = j * g.nx + i
+          idx.push(a, a + 1, a + g.nx, a + 1, a + g.nx + 1, a + g.nx)
+        }
+      }
+      const geo = new THREE.BufferGeometry()
+      geo.setAttribute('position', new THREE.BufferAttribute(pos, 3))
+      geo.setAttribute('wet', new THREE.BufferAttribute(new Float32Array(n), 1))
+      geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 3), 3))
+      geo.setIndex(idx)
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        vertexShader: `
+          attribute float wet;
+          attribute vec3 color;
+          varying float vWet;
+          varying vec3 vColor;
+          void main() {
+            vWet = wet;
+            vColor = color;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          varying float vWet;
+          varying vec3 vColor;
+          void main() {
+            if (vWet < 0.5) discard;
+            gl_FragColor = vec4(vColor, 0.62);
+          }`,
+      })
+      this.rankMesh = new THREE.Mesh(geo, mat)
+      this.rankMesh.frustumCulled = false
+      this.rankMesh.renderOrder = 5
+      this.scene.add(this.rankMesh)
+    }
+    const geo = this.rankMesh.geometry
+    const pos = geo.getAttribute('position') as THREE.BufferAttribute
+    const wet = geo.getAttribute('wet') as THREE.BufferAttribute
+    const col = geo.getAttribute('color') as THREE.BufferAttribute
+    const palette = RANK_COLORS.map((c) => new THREE.Color(c))
+    for (let k = 0; k < ranks.length; k++) {
+      const r = ranks[k]
+      pos.setY(k, r === 0 ? 0 : Math.max(0.15, floor[r]))
+      wet.setX(k, r === 0 ? 0 : 1)
+      const c = palette[r]
+      col.setXYZ(k, c.r, c.g, c.b)
+    }
+    pos.needsUpdate = wet.needsUpdate = col.needsUpdate = true
+    this.rankMesh.visible = true
+    if (!this.timelineOn) {
+      this.timelineOn = true
+      this.setMode(this.mode)
+    }
     this.needsRender = true
   }
 
